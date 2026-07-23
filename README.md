@@ -51,14 +51,15 @@ ROS 2 수업 및 팀 프로젝트를 위한 워크스페이스입니다. 현재 
 ## 5. 패키지 구조
 
 ```text
-src/
-├── team_ros_bringup/       # 전체 시스템 시작 및 통합 예정
-├── team_ros_data_manager/  # 데이터 관리 예정
-├── team_ros_interfaces/    # 사용자 정의 ROS 인터페이스 예정
-├── team_ros_navigation/    # 내비게이션 예정
-├── team_ros_perception/    # 센서/영상 인지 예정
-├── team_ros_safety/        # 안전 처리 예정
-└── team_ros_state_manager/ # 상태 관리 예정
+ros_main_project_01/                        # 워크스페이스 최상위 폴더
+├── src/
+│   ├── team_ros_bringup/               # Launch 파일, Config(YAML), Map 파일 통합 관리
+│   ├── team_ros_interfaces/            # 사용자 정의 msg, srv, action 정의
+│   ├── team_ros_state_manager/         # 전체 상태 머신(FSM), 미션 우선순위, LED/음성 제어
+│   ├── team_ros_navigation/            # Nav2 연동, 경유점 주행 및 ArUco 정밀 도킹 제어
+│   ├── team_ros_perception/            # 온습도/불꽃 센서 수신, ArUco 및 이상 징후 감지
+│   ├── team_ros_data_manager/          # SQLite DB 기록, 사진 저장 및 보고서 생성
+│   └── team_ros_safety/                # E-Stop, Heartbeat 통신 단절 감시 및 비상정지
 ```
 
 각 Python 패키지는 `package.xml`, `setup.py`, `setup.cfg`, Python 모듈 디렉터리, 기본 lint 테스트 디렉터리를 포함합니다. 현재 `setup.py`의 `console_scripts`는 모두 비어 있습니다.
