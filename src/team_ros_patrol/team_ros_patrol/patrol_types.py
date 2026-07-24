@@ -40,7 +40,7 @@ class WaypointTaskType(IntEnum):
     """
 
     WAIT_DURATION = 0  # 지정된 시간(초) 동안 정지 상태 유지
-    CAPTURE_IMAGE = 1  # 증거/이상 확인용 카메라 촬영 서비스 호출
+    CAPTURE_IMAGE = 1  # 사진 캡처 서비스 호출
     CAPTURE_SENSOR_INFO = 2  # 해당 시점의 온습도 정보를 가져오기
 
 @dataclass
@@ -62,4 +62,4 @@ class Waypoint:
     y: float
     yaw: float
     task_type: WaypointTaskType = WaypointTaskType.WAIT_DURATION
-    task_param: float = 3.0
+    task_param: float = 5.0

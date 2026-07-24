@@ -36,7 +36,7 @@ TRANSITIONS = {
     # STANDBY
     #
     # STANDBY
-    #   ├─ 야간 순찰 시작
+    #   ├─ 순찰 시작
     #   │      ↓
     #   │ PATROL
     #   │
@@ -120,10 +120,6 @@ TRANSITIONS = {
     #   │      ↓
     #   │ WAIT_ADMIN
     #   │
-    #   ├─ 재촬영
-    #   │      ↓
-    #   │ ANOMALY_CHECK
-    #   │
     #   └─ 위험 상황
     #          ↓
     #   EMERGENCY_STOP
@@ -138,10 +134,6 @@ TRANSITIONS = {
     ): RobotState.WAIT_ADMIN,
     (
         RobotState.ANOMALY_CHECK,
-        Event.RECHECK_REQUIRED,
-    ): RobotState.ANOMALY_CHECK,
-    (
-        RobotState.ANOMALY_CHECK,
         Event.EMERGENCY,
     ): RobotState.EMERGENCY_STOP,
     # ==========================================================
@@ -151,15 +143,6 @@ TRANSITIONS = {
     #   ├─ 정상 처리
     #   │      ↓
     #   │ PATROL
-    #   │
-    #   ├─ 재확인 요청
-    #   │      ↓
-    #   │ ANOMALY_CHECK
-    #   │
-    #   ├─ 경고 방송
-    #   │      ↓
-    #   │ PATROL
-    #   │ (경고 방송은 robot_state_manager에서 실행)
     #   │
     #   ├─ 현장 대기
     #   │      ↓
@@ -181,18 +164,6 @@ TRANSITIONS = {
         RobotState.WAIT_ADMIN,
         Event.ADMIN_RESUME,
     ): RobotState.PATROL,
-    (
-        RobotState.WAIT_ADMIN,
-        Event.ADMIN_RECHECK,
-    ): RobotState.ANOMALY_CHECK,
-    (
-        RobotState.WAIT_ADMIN,
-        Event.ADMIN_WARNING,
-    ): RobotState.PATROL,
-    (
-        RobotState.WAIT_ADMIN,
-        Event.ADMIN_WAIT,
-    ): RobotState.WAIT_ADMIN,
     (
         RobotState.WAIT_ADMIN,
         Event.ADMIN_REMOTE,

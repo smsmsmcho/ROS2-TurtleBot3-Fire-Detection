@@ -32,6 +32,11 @@ class Event(Enum):
     ANOMALY_CONFIRMED = auto()
 
     # ===========================
+    # PATROL -> NAVIGATION_FAILED
+    # ===========================
+    NAVIGATION_FAILED = auto()
+
+    # ===========================
     # ANOMALY_CHECK → PATROL
     # 오탐으로 판정
     # ===========================
@@ -91,3 +96,7 @@ class Event(Enum):
     # 오류 복구 완료
     # ===========================
     RECOVER = auto()
+
+    REMOTE_FINISHED = auto()
+    
+    CONNECTION_LOST = auto()

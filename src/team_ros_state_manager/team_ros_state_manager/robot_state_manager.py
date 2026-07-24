@@ -4,10 +4,14 @@ from rclpy.node import Node
 from .states import RobotState
 from .state_machine import RobotStateMachine
 from .events import Event
-from .state_priority import STATE_PRIORITY
+from .state_priority import EVENT_PRIORITY
 
-from ...team_ros_interfaces.srv import StartPatrol
+from team_ros_interfaces.srv import (
+    StartPatrol, DebugEvent
+)
+from std_msgs.msg import String
 
+from rclpy.qos import QoSProfile, DurabilityPolicy
 """
 robot_state_manager/
 ├── robot_state_manager.py      # ROS2 Node (오케스트레이터)
@@ -52,13 +56,14 @@ class RobotStateManager(Node):
         self.fsm = RobotStateMachine()
 
         self._set_clients()
+        self._set_publisher()
         self._set_subcriptions()
 
 
     def _set_clients(self):
 
         """
-        /start_patrol	야간 순찰 시작
+        /start_patrol	순찰 시작
         /stop_patrol	순찰 중지
         /start_greeting	인사와 안내 실행
         /save_evidence	사진 또는 영상 저장
@@ -71,7 +76,7 @@ class RobotStateManager(Node):
         """
         self.start_patrol_client = self.create_client(StartPatrol, "/start_patrol")
 
-        return
+
         # self.remote_control_client = ...
 
         # self.record_client = ...
@@ -81,9 +86,27 @@ class RobotStateManager(Node):
         # self.return_home_client = ...
 
 
+    def _set_publisher(self):
+
+            qos = QoSProfile(depth=1)
+            qos.durability = DurabilityPolicy.TRANSIENT_LOCAL
+
+            self.state_pub = self.create_publisher(
+                String,
+                "/mission/state",
+                qos
+            )
 
     def _set_subcriptions(self):
-        pass
+
+        # test
+        self.create_service(
+            DebugEvent,
+            "/debug/send_event",
+            self._on_debug_event,
+        )
+
+
         # self.create_subscription(
         #     PatrolEvent,
         #     "/patrol/event",
@@ -113,6 +136,16 @@ class RobotStateManager(Node):
         # )
 
 
+    def _on_debug_event(self, request, response):
+
+        event = Event[request.event_name]
+
+        self._dispatch_event(event)
+
+        response.success = True
+        response.message = "OK"
+
+        return response
 
     def on_anomaly_event(self, msg):
 
@@ -132,34 +165,54 @@ class RobotStateManager(Node):
 
     def _dispatch_event(self, event: Event):
 
+        self.get_logger().info(f"[EVENT] {event.name}")
         # 다음 상태 조회
         next_state = self.fsm.get_next_state(event)
 
         if next_state is None:
+            self.get_logger().warn(
+                f"Invalid transition: {self.fsm.state.name} --({event.name})--> ?"
+            )
             return
 
         # 우선순위 확인
-        if STATE_PRIORITY[next_state] > STATE_PRIORITY[self.fsm.state]:
-            self.get_logger().info(
-                f"Ignored: {next_state.name} "
-                f"(Current={self.fsm.state.name})"
-            )
-            return
+        # if EVENT_PRIORITY[next_state] < EVENT_PRIORITY[self.fsm.state]:
+        #     self.get_logger().info(
+        #         f"Ignored: {next_state.name} "
+        #         f"(Current={self.fsm.state.name})"
+        #     )
+        #     return
+
 
         # 상태 전이
         previous, current = self.fsm.dispatch(event)
 
+        self.get_logger().info(f"[STATE] {previous.name} -> {current.name}")
+
+        self._publish_state()
+
         self.on_enter_state(current)
+
+    def _publish_state(self):
+
+        msg = String()
+        msg.data = self.fsm.state.name
+
+        self.state_pub.publish(msg)
 
     def can_transition(self, next_state: RobotState) -> bool:
 
-        current_priority = STATE_PRIORITY[self.fsm.state]
-        next_priority = STATE_PRIORITY[next_state]
+        current_priority = Event_PRIORITY[self.fsm.state]
+        next_priority = Event_PRIORITY[next_state]
 
         # 숫자가 작을수록 높은 우선순위
         return next_priority <= current_priority
 
     def on_enter_state(self, state):
+
+        self.get_logger().info(
+            f"[ENTER] {state.name}"
+        )
 
         match state:
             case RobotState.PATROL:
@@ -179,10 +232,29 @@ class RobotStateManager(Node):
 
     def call_start_patrol(self):
 
+        self.get_logger().info("Calling /start_patrol service...")
+
+        if not self.start_patrol_client.wait_for_service(timeout_sec=1.0):
+            self.get_logger().warn("/start_patrol not available")
+            return
+
         req = StartPatrol.Request()
 
-        self.start_patrol_client.call_async(req)
+        # self.start_patrol_client.call_async(req)
 
+        future = self.start_patrol_client.call_async(req)
+
+        future.add_done_callback(self._start_patrol_response)
+
+    def _start_patrol_response(self, future):
+
+        try:
+            response = future.result()
+
+            self.get_logger().info(f"/start_patrol response = {response.success}")
+
+        except Exception as e:
+            self.get_logger().error(str(e))
 
     # def call_enable_remote(self):
 
