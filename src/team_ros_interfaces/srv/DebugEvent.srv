@@ -1,0 +1,5 @@
+# 테스트할 이벤트 이름
+string event_name
+---
+bool success
+string message
