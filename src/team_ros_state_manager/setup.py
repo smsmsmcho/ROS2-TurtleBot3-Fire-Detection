@@ -24,6 +24,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            "robot_state_manager = team_ros_state_manager.robot_state_manager:main"
         ],
     },
 )
