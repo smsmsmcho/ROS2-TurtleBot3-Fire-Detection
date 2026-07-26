@@ -4,7 +4,7 @@ from rclpy.node import Node
 from .states import RobotState
 from .state_machine import RobotStateMachine
 from .events import Event
-from .state_priority import EVENT_PRIORITY
+from .state_priority import STATE_PRIORITY
 
 from team_ros_interfaces.srv import (
     StartPatrol, DebugEvent
@@ -149,19 +149,45 @@ class RobotStateManager(Node):
 
     def on_anomaly_event(self, msg):
 
-        self._dispatch_event(Event.ANOMALY_DETECTED)
+        self._receive_event(Event.ANOMALY_DETECTED)
 
 
     def on_patrol_event(self, msg):
 
-        self._dispatch_event(msg.event)
+        self._receive_event(msg.event)
 
 
     def on_battery_event(self, msg):
 
         if msg.low:
-            self._dispatch_event(Event.BATTERY_LOW)
+            self._receive_event(Event.BATTERY_LOW)
 
+
+    def _receive_event(self, event: Event):
+
+        # 현재 처리 중인 이벤트가 없으면 바로 처리
+        if self.current_event is None:
+            self.current_event = event
+            self._dispatch_event(event)
+            return
+
+        # 더 높은 우선순위 이벤트인가?
+        if STATE_PRIORITY[event] < STATE_PRIORITY[self.current_event]:
+
+            self.get_logger().warn(
+                f"Interrupt {self.current_event.name} -> {event.name}"
+            )
+
+            self._cancel_current_task()
+
+            self.current_event = event
+
+            self._dispatch_event(event)
+
+        else:
+            self.get_logger().info(
+                f"Ignore {event.name}"
+            )
 
     def _dispatch_event(self, event: Event):
 
@@ -174,15 +200,6 @@ class RobotStateManager(Node):
                 f"Invalid transition: {self.fsm.state.name} --({event.name})--> ?"
             )
             return
-
-        # 우선순위 확인
-        # if EVENT_PRIORITY[next_state] < EVENT_PRIORITY[self.fsm.state]:
-        #     self.get_logger().info(
-        #         f"Ignored: {next_state.name} "
-        #         f"(Current={self.fsm.state.name})"
-        #     )
-        #     return
-
 
         # 상태 전이
         previous, current = self.fsm.dispatch(event)
@@ -200,13 +217,6 @@ class RobotStateManager(Node):
 
         self.state_pub.publish(msg)
 
-    def can_transition(self, next_state: RobotState) -> bool:
-
-        current_priority = Event_PRIORITY[self.fsm.state]
-        next_priority = Event_PRIORITY[next_state]
-
-        # 숫자가 작을수록 높은 우선순위
-        return next_priority <= current_priority
 
     def on_enter_state(self, state):
 
@@ -268,6 +278,11 @@ class RobotStateManager(Node):
     #     req = StartEvidenceRecord.Request()
 
     #     self.record_client.call_async(req)
+
+
+    def _cancel_current_task(self):
+        pass
+
 
 
 def main(args=None):
