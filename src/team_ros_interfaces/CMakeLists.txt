@@ -11,9 +11,10 @@ find_package(rosidl_default_generators REQUIRED)
 find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
-    "msg/PatrolState.msg"
+    "msg/PatrolStatus.msg"
     "srv/StartPatrol.srv"
     "srv/DebugEvent.srv"
+    "srv/DebugPatrol.srv"
     DEPENDENCIES
     std_msgs
 )
