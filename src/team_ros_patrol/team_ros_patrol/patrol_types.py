@@ -2,7 +2,7 @@
 patrol_types.py
 
 PatrolManager에서 사용하는 내부 전용 타입, Enum, Data Class 정의 모듈.
-시스템 전체 FSM(RobotState)과 별개로 순찰 시나리오 진행을 위한 미시적 상태를 관리합니다.
+시스템 전체 FSM(RobotState)과 별개로 순찰 시나리오 진행을 위한 상태를 관리합니다.
 """
 
 from enum import IntEnum

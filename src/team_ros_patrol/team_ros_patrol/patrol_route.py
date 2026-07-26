@@ -1,9 +1,10 @@
 """
 patrol_route.py
 순찰 경로(Waypoints) 데이터 및 순서/인덱스 제어를 담당하는 도메인 클래스.
-ROS 2 의존성이 없으며 단위 테스트(Unit Test)가 매우 용이합니다.
 """
 
+import os
+import yaml
 from typing import List, Optional
 
 from .patrol_types import Waypoint, WaypointTaskType
@@ -18,37 +19,43 @@ class PatrolRoute:
         self._route_id: str = ""
 
     def load_route(self, route_id: str) -> bool:
-        """YAML 또는 외부 설정에서 경로 데이터를 로드"""
+        """YAML 파일에서 지정된 route_id의 경로 데이터를 로드합니다."""
         self._route_id = route_id
-
-        # TODO: 실제 구현 시 YAML 파싱 로직 작성
-        self._waypoints = [
-            Waypoint(
-                id=1,
-                x=1.0,
-                y=0.5,
-                yaw=0.0,
-                task_type=WaypointTaskType.WAIT_DURATION,
-                task_param=3.0,
-            ),
-            Waypoint(
-                id=2,
-                x=2.5,
-                y=1.2,
-                yaw=1.57,
-                task_type=WaypointTaskType.CAPTURE_IMAGE,
-                task_param=0.0,
-            ),
-            Waypoint(
-                id=3,
-                x=0.0,
-                y=2.0,
-                yaw=3.14,
-                task_type=WaypointTaskType.WAIT_DURATION,
-                task_param=2.0,
-            ),
-        ]
+        self._waypoints = []
         self._current_idx = 0
+
+        # 현재 파일의 디렉토리를 기준으로 config 폴더 경로 설정
+        script_dir = os.path.dirname(__file__)
+        config_path = os.path.join(script_dir, '..', 'config', 'patrol_routes.yaml')
+
+        if not os.path.exists(config_path):
+            print(f"ERROR: Patrol route config file not found at {config_path}")
+            return False
+
+        try:
+            with open(config_path, 'r') as f:
+                config = yaml.safe_load(f)
+
+            if 'routes' not in config or route_id not in config['routes']:
+                print(f"ERROR: Route '{route_id}' not found in {config_path}")
+                return False
+
+            for wp_data in config['routes'][route_id]:
+                self._waypoints.append(
+                    Waypoint(
+                        id=wp_data['id'],
+                        x=float(wp_data['x']),
+                        y=float(wp_data['y']),
+                        yaw=float(wp_data['yaw']),
+                        task_type=WaypointTaskType[wp_data['task_type']],
+                        task_param=float(wp_data['task_param'])
+                    )
+                )
+
+        except Exception as e:
+            print(f"ERROR: Failed to load patrol route '{route_id}' from YAML: {e}")
+            return False
+
         return len(self._waypoints) > 0
 
     def current_waypoint(self) -> Optional[Waypoint]:
