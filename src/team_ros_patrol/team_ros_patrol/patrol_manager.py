@@ -31,6 +31,9 @@ class PatrolManager(Node):
     def __init__(self):
         super().__init__("patrol_manager")
 
+        # 스레드 동기화를 위한 Re-entrant Lock
+        self._lock = threading.RLock()
+
         # 1. 도메인 및 보조 객체 생성
         self.route = PatrolRoute()
         self.task_processor = WaypointTaskProcessor(
@@ -90,68 +93,71 @@ class PatrolManager(Node):
     # =============================================================
     def handle_start_patrol(self, request, response) -> StartPatrol.Response:
         """'/start_patrol' 서비스 콜백: 즉시 response 반환 후 워커 스레드 기동"""
-        self.get_logger().info(f"===> [SERVICE CALL] /start_patrol 수신됨 (route_id='{request.route_id}', state={self.state.name})")
+        self.get_logger().info(f"===> [SERVICE CALL] /start_patrol received (route_id='{request.route_id}')")
+        with self._lock:
+            if self.state not in [
+                PatrolState.IDLE,
+                PatrolState.COMPLETED,
+                PatrolState.FAILED,
+            ]:
+                response.success = False
+                response.message = f"시작 불가 상태: {self.state.name}"
+                self.get_logger().warn(f"===> [SERVICE CALL] 시작 거부됨: {response.message}")
+                return response
 
-        if self.state not in [
-            PatrolState.IDLE,
-            PatrolState.COMPLETED,
-            PatrolState.FAILED,
-        ]:
-            response.success = False
-            response.message = f"시작 불가 상태: {self.state.name}"
-            self.get_logger().warn(f"===> [SERVICE CALL] 시작 거부됨: {response.message}")
-            return response
+            if not self.route.load_route(request.route_id):
+                response.success = False
+                self.get_logger().error(f"경로 로드 실패: {request.route_id}")
+                response.message = f"경로 로드 실패: {request.route_id}"
+                return response
 
-        if not self.route.load_route(request.route_id):
-            response.success = False
-            self.get_logger().error(f"경로 로드 실패: {request.route_id}")
-            response.message = f"경로 로드 실패: {request.route_id}"
-            return response
-
-        self._start_patrol_thread()
-        response.success = True
-        response.message = f"순찰 시작 성공 (경로: {request.route_id})"
-        self.get_logger().info(f"===> [SERVICE CALL] /start_patrol 응답 완료: {response.message}")
+            self._start_patrol_thread()
+            response.success = True
+            response.message = f"순찰 시작 성공 (경로: {request.route_id})"
+            self.get_logger().info(f"===> [SERVICE CALL] /start_patrol 응답 완료: {response.message}")
         return response
 
     def handle_stop_patrol(self, request, response) -> Trigger.Response:
         """'/stop_patrol' 서비스 콜백"""
-        if self.state in [PatrolState.IDLE, PatrolState.PAUSED]:
+        with self._lock:
+            if self.state in [PatrolState.IDLE, PatrolState.PAUSED]:
+                response.success = True
+                response.message = "이미 대기/일시정지 상태입니다."
+                return response
+
+            self._stop_requested = True
+            if self._current_goal_handle is not None:
+                self._current_goal_handle.cancel_goal_async()
+
+            self._set_state(PatrolState.PAUSED)
             response.success = True
-            response.message = "이미 대기/일시정지 상태입니다."
-            return response
-
-        self._stop_requested = True
-        if self._current_goal_handle is not None:
-            self._current_goal_handle.cancel_goal_async()
-
-        self._set_state(PatrolState.PAUSED)
-        response.success = True
-        response.message = f"순찰이 인덱스 {self.route.current_index} 번에서 중단되었습니다."
+            response.message = f"순찰이 인덱스 {self.route.current_index} 번에서 중단되었습니다."
         return response
 
     def handle_resume_patrol(self, request, response) -> Trigger.Response:
         """'/resume_patrol' 서비스 콜백"""
-        if self.state != PatrolState.PAUSED:
-            response.success = False
-            response.message = f"재개 불가 상태: {self.state.name}"
-            return response
+        with self._lock:
+            if self.state != PatrolState.PAUSED:
+                response.success = False
+                response.message = f"재개 불가 상태: {self.state.name}"
+                return response
 
-        self._start_patrol_thread()
-        response.success = True
-        response.message = f"인덱스 {self.route.current_index} 번 지점부터 재개 완료."
+            self._start_patrol_thread()
+            response.success = True
+            response.message = f"인덱스 {self.route.current_index} 번 지점부터 재개 완료."
         return response
 
     def handle_cancel_patrol(self, request, response) -> Trigger.Response:
         """'/cancel_patrol' 서비스 콜백"""
-        self._stop_requested = True
-        if self._current_goal_handle is not None:
-            self._current_goal_handle.cancel_goal_async()
+        with self._lock:
+            self._stop_requested = True
+            if self._current_goal_handle is not None:
+                self._current_goal_handle.cancel_goal_async()
 
-        self.route.reset()
-        self._set_state(PatrolState.IDLE)
-        response.success = True
-        response.message = "순찰이 취소되었으며 대기(IDLE) 상태로 초기화되었습니다."
+            self.route.reset()
+            self._set_state(PatrolState.IDLE)
+            response.success = True
+            response.message = "순찰이 취소되었으며 대기(IDLE) 상태로 초기화되었습니다."
         return response
 
     # =============================================================
@@ -159,6 +165,7 @@ class PatrolManager(Node):
     # =============================================================
     def _start_patrol_thread(self):
         """별도 워커 스레드에서 순찰 시나리오 시작"""
+        # 참고: 이 함수는 항상 self._lock이 잠긴 상태에서 호출됩니다.
         self._stop_requested = False
         if self._patrol_thread is None or not self._patrol_thread.is_alive():
             self._patrol_thread = threading.Thread(
@@ -192,40 +199,69 @@ class PatrolManager(Node):
 
             # 2. 순차적 경유지 이동 루프
             while not self._stop_requested:
-                wp = self.route.current_waypoint()
+                with self._lock:
+                    # 루프 시작 시 중단 요청 확인
+                    if self._stop_requested:
+                        break
+                    wp = self.route.current_waypoint()
+
                 if wp is None:
+                    # 더 이상 경유지가 없으면 루프 종료
                     break
 
                 # 내비게이션 주행
-                self._set_state(PatrolState.MOVING)
-                if not self._move_to_waypoint(wp):
+                with self._lock:
+                    self._set_state(PatrolState.MOVING)
+
+                # --- Lock 해제 상태에서 장시간 소요 작업 수행 ---
+                move_success = self._move_to_waypoint(wp)
+                # --- 장시간 소요 작업 완료 ---
+
+                # 이동 결과 처리
+                with self._lock:
                     if self._stop_requested:
-                        return
-                    self._set_state(PatrolState.FAILED, event=PatrolEvent.NAVIGATION_FAILED)
-                    return
+                        break  # 중단 요청 시 루프 종료
+
+                    if not move_success:
+                        self._set_state(PatrolState.FAILED, event=PatrolEvent.NAVIGATION_FAILED)
+                        return  # 시나리오 전체 실패로 종료
 
                 # 도착 후 대기 태스크
-                self._set_state(PatrolState.EXECUTING_TASK)
+                with self._lock:
+                    self._set_state(PatrolState.EXECUTING_TASK)
+
                 wait_sec = getattr(wp, 'task_param', 1.0)
                 self.get_logger().info(f"[TaskProcessor] Waypoint '{wp.id}' 도착: {wait_sec:.1f}초 대기 중...")
 
+                # --- Lock 해제 상태에서 장시간 소요 작업 수행 ---
                 # 대기 중 취소 요청 체크
                 sleep_steps = int(wait_sec / 0.1)
+                stopped_during_wait = False
                 for _ in range(sleep_steps):
-                    if self._stop_requested:
-                        return
+                    with self._lock:
+                        if self._stop_requested:
+                            stopped_during_wait = True
+                            break
                     time.sleep(0.1)
 
-                # 다음 포인트 진행
-                if not self.route.advance():
-                    break
+                if stopped_during_wait:
+                    break # 중단 요청 시 루프 종료
+                # --- 장시간 소요 작업 완료 ---
 
-            if not self._stop_requested:
-                self._set_state(PatrolState.COMPLETED, event=PatrolEvent.PATROL_FINISHED)
+                # 다음 포인트 진행
+                with self._lock:
+                    if not self.route.advance():
+                        break # 마지막 경유지였으면 루프 종료
+
+            # 순찰 루프 정상 종료 후
+            with self._lock:
+                if not self._stop_requested:
+                    self._set_state(PatrolState.COMPLETED, event=PatrolEvent.PATROL_FINISHED)
 
         except Exception as e:
             self.get_logger().error(f"순찰 루프 예외 발생: {e}")
-            self._set_state(PatrolState.FAILED, event=PatrolEvent.SYSTEM_ERROR)
+            with self._lock:
+                self._set_state(PatrolState.FAILED, event=PatrolEvent.SYSTEM_ERROR)
 
     def _move_to_waypoint(self, wp: Waypoint) -> bool:
         """독립 워커 스레드에서 Nav2 액션을 요청하고 도착 결과를 수신"""
@@ -259,31 +295,39 @@ class PatrolManager(Node):
 
         # Worker Thread에서 rclpy Future 수신 대기 (스레드가 분리되어 있어 완전 안전)
         while not send_goal_fut.done():
-            if self._stop_requested:
-                return False
+            with self._lock:
+                if self._stop_requested:
+                    return False
             time.sleep(0.05)
 
         goal_handle = send_goal_fut.result()
-        self._current_goal_handle = goal_handle
+        with self._lock:
+            if self._stop_requested:
+                goal_handle.cancel_goal_async()
+                return False
+            self._current_goal_handle = goal_handle
 
         if not goal_handle.accepted:
             self.get_logger().error(f"Waypoint '{wp.id}' 목표가 Nav2에 의해 거부되었습니다.")
-            self._current_goal_handle = None
+            with self._lock:
+                self._current_goal_handle = None
             return False
 
         self.get_logger().info(f"Waypoint '{wp.id}' 목표 수락됨. 자율주행 진행 중...")
         result_fut = goal_handle.get_result_async()
 
         while not result_fut.done():
-            if self._stop_requested:
-                if self._current_goal_handle:
-                    self._current_goal_handle.cancel_goal_async()
-                return False
+            with self._lock:
+                if self._stop_requested:
+                    # 서비스 핸들러가 이미 cancel_goal_async()를 호출했으므로,
+                    # 여기서는 스레드를 안전하게 종료하기만 하면 됩니다.
+                    return False
             time.sleep(0.05)
 
-        self._current_goal_handle = None
-        result = result_fut.result()
+        with self._lock:
+            self._current_goal_handle = None
 
+        result = result_fut.result()
         if result.status == GoalStatus.STATUS_SUCCEEDED:
             self.get_logger().info(f"Waypoint '{wp.id}' 자율주행 도착 성공!")
             return True
@@ -293,20 +337,21 @@ class PatrolManager(Node):
 
     def _publish_status(self, event: PatrolEvent = PatrolEvent.NONE):
         """PatrolStatus 주기적 토픽 퍼블리시"""
-        try:
-            msg = PatrolStatus()
-            msg.header.stamp = self.get_clock().now().to_msg()
-            msg.state = int(self.state)
-            msg.event = int(event)
-            msg.route_id = self.route.route_id
-            msg.current_waypoint_index = self.route.current_index
-            msg.total_waypoints = self.route.total_count
-            wp = self.route.current_waypoint()
-            msg.current_waypoint_id = wp.id if wp else ""
-            msg.detail_message = f"State: {self.state.name}, Index: {self.route.current_index}"
-            self.status_pub.publish(msg)
-        except Exception as e:
-            self.get_logger().error(f"상태 토픽 발행 중 오류: {e}")
+        with self._lock:
+            try:
+                msg = PatrolStatus()
+                msg.header.stamp = self.get_clock().now().to_msg()
+                msg.state = int(self.state)
+                msg.event = int(event)
+                msg.route_id = self.route.route_id
+                msg.current_waypoint_index = self.route.current_index
+                msg.total_waypoints = self.route.total_count
+                wp = self.route.current_waypoint()
+                msg.current_waypoint_id = wp.id if wp else ""
+                msg.detail_message = f"State: {self.state.name}, Index: {self.route.current_index}"
+                self.status_pub.publish(msg)
+            except Exception as e:
+                self.get_logger().error(f"상태 토픽 발행 중 오류: {e}")
 
 
 def main(args=None):
