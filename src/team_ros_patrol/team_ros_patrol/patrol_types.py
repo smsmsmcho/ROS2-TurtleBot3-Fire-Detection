@@ -38,10 +38,9 @@ class WaypointTaskType(IntEnum):
     """
     순찰 지점 도착 후 로봇이 수행할 작업 유형
     """
-
-    WAIT_DURATION = 0  # 지정된 시간(초) 동안 정지 상태 유지
-    CAPTURE_IMAGE = 1  # 사진 캡처 서비스 호출
-    CAPTURE_SENSOR_INFO = 2  # 해당 시점의 온습도 정보를 가져오기
+    NONE = 0
+    WAIT = 1
+    TASK = 2
 
 @dataclass
 class Waypoint:
@@ -53,13 +52,13 @@ class Waypoint:
         x (float): Map 프레임 기준 X 좌표
         y (float): Map 프레임 기준 Y 좌표
         yaw (float): Target Orientation (Yaw angle in radians)
-        task_type (WaypointTaskType): 도착 후 수행할 작업 종류
-        task_param (float): 작업 파라미터 (예: WAIT_DURATION의 경우 대기 초)
+        # task_type (WaypointTaskType): 도착 후 수행할 작업 종류
+        # task_param (float): 작업 파라미터 (예: WAIT_DURATION의 경우 대기 초)
     """
 
-    id: int
+    id: str
     x: float
     y: float
     yaw: float
-    task_type: WaypointTaskType = WaypointTaskType.WAIT_DURATION
-    task_param: float = 5.0
+    task_type: WaypointTaskType = WaypointTaskType.WAIT
+    task_param: float = 1.0

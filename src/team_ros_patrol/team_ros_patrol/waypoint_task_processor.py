@@ -29,25 +29,18 @@ class WaypointTaskProcessor:
         """
         Waypoint에 지정된 태스크 수행
         """
-        self._log(
-            f"[TaskProcessor] 태스크 시작: {wp.task_type.name} (Param: {wp.task_param})"
-        )
 
         try:
-            if wp.task_type == WaypointTaskType.WAIT_DURATION:
-                # 단순 대기 태스크 (asyncio 비동기 대기)
-                await asyncio.sleep(wp.task_param)
+            task_type = getattr(wp, 'task_type', WaypointTaskType.WAIT)
+            if task_type == WaypointTaskType.WAIT:
+                wait_sec = getattr(wp, 'task_param', 1.0)
+                self._log(f"[TaskProcessor] Waypoint '{wp.id}' 도착: {wait_sec:.1f}초 동안 대기합니다.")
+                await asyncio.sleep(wait_sec)
 
-            elif wp.task_type == WaypointTaskType.CAPTURE_IMAGE:
-                # 등록된 비동기 촬영 콜백 실행
+            elif task_type == WaypointTaskType.TASK:
                 if self._capture_callback:
-                    success = await self._capture_callback()
-                    if not success:
-                        self._log(f"[TaskProcessor] 사진 촬영 실패 (WP ID: {wp.id})")
-                        return False
-                else:
-                    self._log(f"[TaskProcessor] 경고: 촬영 콜백이 등록되지 않았습니다.")
-                    await asyncio.sleep(1.0)
+                    await self._capture_callback()
+                await asyncio.sleep(1.0)
 
             self._log(f"[TaskProcessor] 태스크 성공적으로 완료 (WP ID: {wp.id})")
             return True

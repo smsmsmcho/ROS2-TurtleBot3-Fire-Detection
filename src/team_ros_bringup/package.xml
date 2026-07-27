@@ -3,7 +3,7 @@
 <package format="3">
   <name>team_ros_bringup</name>
   <version>0.0.0</version>
-  <description>TODO: Package description</description>
+  <description>System bringup package for team_ros project</description>
   <maintainer email="changminc@gmail.com">changmin</maintainer>
   <license>TODO: License declaration</license>
 
@@ -11,9 +11,13 @@
   <depend>team_ros_interfaces</depend>
   <depend>team_ros_state_manager</depend>
   <depend>team_ros_navigation</depend>
+  <depend>team_ros_patrol</depend>
   <depend>team_ros_perception</depend>
   <depend>team_ros_data_manager</depend>
   <depend>team_ros_safety</depend>
+
+  <exec_depend>launch</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>

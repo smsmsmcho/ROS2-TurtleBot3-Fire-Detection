@@ -108,6 +108,11 @@ TRANSITIONS = {
         RobotState.PATROL,
         Event.EMERGENCY,
     ): RobotState.EMERGENCY_STOP,
+    # 순찰 취소 시 대기 상태로 복구
+    (
+        RobotState.PATROL,
+        Event.CANCEL_PATROL,
+    ): RobotState.STANDBY,
     # ==========================================================
     # ANOMALY_CHECK
     #

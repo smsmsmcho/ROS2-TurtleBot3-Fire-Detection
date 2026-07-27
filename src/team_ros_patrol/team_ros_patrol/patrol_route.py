@@ -3,80 +3,79 @@ patrol_route.py
 순찰 경로(Waypoints) 데이터 및 순서/인덱스 제어를 담당하는 도메인 클래스.
 """
 
-import os
-import yaml
-from typing import List, Optional
+from typing import Optional
 
-from .patrol_types import Waypoint, WaypointTaskType
+from .patrol_config import PatrolConfig, PoseConfig, load_patrol_config
+from .patrol_types import Waypoint
 
 
 class PatrolRoute:
     """순찰 경로 데이터 및 진행 위치 관리 클래스"""
 
     def __init__(self):
-        self._waypoints: List[Waypoint] = []
+        self._waypoints: list[Waypoint] = []
         self._current_idx: int = 0
         self._route_id: str = ""
+        self._frame_id: str = "map"
+        self._initial_pose = None
 
-    def load_route(self, route_id: str) -> bool:
-        """YAML 파일에서 지정된 route_id의 경로 데이터를 로드합니다."""
+    def load_from_config(self, route_id: str, config: PatrolConfig) -> bool:
+        """
+        PatrolConfig 객체로부터 특정 trajectory(route_id)에 해당하는
+        웨이포인트들을 매핑하여 경로를 생성합니다.
+        """
+        if not config:
+            print("ERROR: Provided PatrolConfig is None.")
+            return False
+
         self._route_id = route_id
         self._waypoints = []
         self._current_idx = 0
+        self._frame_id = config.frame_id
+        self._initial_pose = config.initial_pose
 
-        # 현재 파일의 디렉토리를 기준으로 config 폴더 경로 설정
-        script_dir = os.path.dirname(__file__)
-        config_path = os.path.join(script_dir, '..', 'config', 'patrol_routes.yaml')
+        # 1. Waypoint Lookup Dict 생성 (O(1) 접근) - id 기준
+        wp_lookup = {wp.id: wp for wp in config.waypoints}
 
-        if not os.path.exists(config_path):
-            print(f"ERROR: Patrol route config file not found at {config_path}")
+        # 2. 대상 Trajectory 탐색
+        target_traj = next((t for t in config.trajectories if t.name == route_id), None)
+
+        if not target_traj:
+            print(f"ERROR: Trajectory '{route_id}' not found in configuration.")
             return False
 
-        try:
-            with open(config_path, 'r') as f:
-                config = yaml.safe_load(f)
+        # 3. Trajectory 내 이름에 맞춰 미리 생성된 Waypoint 객체를 그대로 수집
+        for wp_id in target_traj.waypoints:
+            if wp_id not in wp_lookup:
+                print(f"WARNING: Waypoint '{wp_id}' not defined. Skipping.")
+                continue
 
-            if 'routes' not in config or route_id not in config['routes']:
-                print(f"ERROR: Route '{route_id}' not found in {config_path}")
-                return False
-
-            for wp_data in config['routes'][route_id]:
-                self._waypoints.append(
-                    Waypoint(
-                        id=wp_data['id'],
-                        x=float(wp_data['x']),
-                        y=float(wp_data['y']),
-                        yaw=float(wp_data['yaw']),
-                        task_type=WaypointTaskType[wp_data['task_type']],
-                        task_param=float(wp_data['task_param'])
-                    )
-                )
-
-        except Exception as e:
-            print(f"ERROR: Failed to load patrol route '{route_id}' from YAML: {e}")
-            return False
+            self._waypoints.append(wp_lookup[wp_id])
 
         return len(self._waypoints) > 0
 
-    def current_waypoint(self) -> Optional[Waypoint]:
-        """현재 진행 중인 Target Waypoint 반환"""
+    def load_route(self, route_id: str, config_path = None) -> bool:
+        """YAML 파일 경로로부터 직접 경로 데이터를 로드합니다."""
+        config = load_patrol_config(config_path)
+        if config is None:
+            return False
+        return self.load_from_config(route_id, config)
+
+    def current_waypoint(self) -> Waypoint | None:
         if 0 <= self._current_idx < len(self._waypoints):
             return self._waypoints[self._current_idx]
         return None
 
     def advance(self) -> bool:
-        """다음 지점으로 전진 (마지막 지점이었으면 False 반환)"""
         if self.has_next():
             self._current_idx += 1
             return True
         return False
 
     def has_next(self) -> bool:
-        """다음 지점이 남아있는지 여부"""
         return self._current_idx + 1 < len(self._waypoints)
 
     def reset(self):
-        """인덱스 초기화"""
         self._current_idx = 0
 
     @property
@@ -90,3 +89,11 @@ class PatrolRoute:
     @property
     def route_id(self) -> str:
         return self._route_id
+
+    @property
+    def frame_id(self) -> str:
+        return self._frame_id
+
+    @property
+    def initial_pose(self) -> PoseConfig | None:
+        return self._initial_pose

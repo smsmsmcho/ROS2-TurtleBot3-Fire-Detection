@@ -9,6 +9,7 @@ from .state_priority import STATE_PRIORITY
 from team_ros_interfaces.srv import (
     StartPatrol, DebugEvent
 )
+from team_ros_interfaces.msg import PatrolStatus
 from std_msgs.msg import String
 
 from rclpy.qos import QoSProfile, DurabilityPolicy
@@ -52,12 +53,28 @@ class RobotStateManager(Node):
 
         super().__init__("robot_state_manager")
 
+        if not self.has_parameter("route_id"):
+            self.declare_parameter("route_id", "Traj1")
+        if not self.has_parameter("use_sim_time"):
+            self.declare_parameter("use_sim_time", False)
+
         # FSM
         self.fsm = RobotStateMachine()
 
         self._set_clients()
         self._set_publisher()
         self._set_subcriptions()
+
+        # 부팅 완료 이벤트 자동으로 발생시켜 STANDBY 상태로 진입
+        self._boot_timer = self.create_timer(0.5, self._on_boot_completed)
+
+    def _on_boot_completed(self):
+        if hasattr(self, '_boot_timer') and self._boot_timer:
+            self._boot_timer.cancel()
+            self._boot_timer = None
+        if self.fsm.state.name == "STARTUP":
+            self.get_logger().info("시스템 초기화 완료: STARTUP -> STANDBY 전환")
+            self._dispatch_event(Event.BOOT_COMPLETED)
 
 
     def _set_clients(self):
@@ -106,13 +123,28 @@ class RobotStateManager(Node):
             self._on_debug_event,
         )
 
+        # patrol_manager의 진행 상태 수신
+        self.create_subscription(
+            PatrolStatus,
+            "/patrol_status",
+            self._on_patrol_status,
+            10,
+        )
 
-        # self.create_subscription(
-        #     PatrolEvent,
-        #     "/patrol/event",
-        #     self.on_patrol_event,
-        #     10,
-        # )
+    def _on_patrol_status(self, msg: PatrolStatus):
+        if self.fsm.state == RobotState.PATROL:
+            # STATE_COMPLETED (4) 또는 EVENT_PATROL_FINISHED (1)
+            if msg.state == 4 or msg.event == 1:
+                self.get_logger().info("순찰 완수 상태 수신: FSM 전이 진행")
+                self._dispatch_event(Event.PATROL_FINISHED)
+            # STATE_FAILED (5) 또는 EVENT_NAVIGATION_FAILED (2) / TASK_FAILED (3)
+            elif msg.state == 5 or msg.event in [2, 3]:
+                self.get_logger().warn("순찰 실패 상태 수신: ANOMALY_CHECK 전이")
+                self._dispatch_event(Event.NAVIGATION_FAILED)
+            # STATE_IDLE (0) - 취소(Cancel) 처리 시 IDLE 상태로 되돌아옴
+            elif msg.state == 0:
+                self.get_logger().info("순찰 취소(IDLE) 수신: FSM 상태를 STANDBY로 복구")
+                self._dispatch_event(Event.CANCEL_PATROL)
 
         # self.create_subscription(
         #     BatteryEvent,
@@ -249,8 +281,9 @@ class RobotStateManager(Node):
             return
 
         req = StartPatrol.Request()
-
-        # self.start_patrol_client.call_async(req)
+        route_id = self.get_parameter("route_id").value or "Traj1"
+        req.route_id = str(route_id)
+        self.get_logger().info(f"Calling /start_patrol (route_id: {req.route_id})...")
 
         future = self.start_patrol_client.call_async(req)
 

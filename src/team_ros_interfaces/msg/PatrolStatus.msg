@@ -33,7 +33,7 @@ uint8 event
 string route_id                  # 현재 진행 중인 경로 ID
 uint32 current_waypoint_index    # 현재 Target Waypoint 인덱스 (0부터 시작)
 uint32 total_waypoints           # 전체 Waypoint 개수
-uint32 current_waypoint_id       # 현재 Target Waypoint의 고유 ID
+string current_waypoint_id       # 현재 Target Waypoint의 고유 ID
 
 # ==========================================
 # 4. 진단 및 디버깅 메시지
