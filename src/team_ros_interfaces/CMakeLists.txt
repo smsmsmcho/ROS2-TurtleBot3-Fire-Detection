@@ -12,6 +12,7 @@ find_package(std_msgs REQUIRED)
 
 rosidl_generate_interfaces(${PROJECT_NAME}
     "msg/PatrolStatus.msg"
+    "msg/AudioCommand.msg"
     "srv/StartPatrol.srv"
     "srv/DebugEvent.srv"
     "srv/DebugPatrol.srv"
