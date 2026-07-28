@@ -93,6 +93,16 @@ def generate_launch_description():
         }.items()
     )
 
+    # 4. HMI (Audio/LED) 패키지 Launch 포함
+    hmi_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource([
+            PathJoinSubstitution([FindPackageShare('team_ros_hmi'), 'launch', 'hmi.launch.py'])
+        ]),
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+        }.items()
+    )
+
     # 실행 시작 로그 출력
     log_start = LogInfo(
         msg=[
@@ -118,5 +128,6 @@ def generate_launch_description():
     ld.add_action(state_manager_launch)
     ld.add_action(navigation_launch)
     ld.add_action(patrol_launch)
+    ld.add_action(hmi_launch)
 
     return ld
