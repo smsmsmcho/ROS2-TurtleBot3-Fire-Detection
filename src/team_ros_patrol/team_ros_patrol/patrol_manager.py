@@ -1,36 +1,37 @@
 """
 patrol_manager.py
-team_ros_patrol - Patrol Manager Node (ROS 2 Standard Clean Lock-Free)
+team_ros_patrol - Patrol Manager Node
 ======================================================================
-- 표준 ROS 2 MultiThreadedExecutor + Worker Thread 기반으로 동작합니다.
-- 불필요한 Lock(뮤텍스)을 전면 제거하여 데드락 위험을 100% 차단한 안전한 구조입니다.
+- 순찰 시나리오(경유지 순서 제어, 상태 관리, 대기 태스크)를 전담 관리하는 상위 노드입니다.
+- Nav2 하위 내비게이션 주행 및 초기위치 보정은 navigation_manager 서비스로 위임하여
+  완벽한 3계층 단일 책임 원칙(SRP)을 준수합니다.
 """
 
 import time
-import math
 import threading
 import rclpy
 from rclpy.node import Node
-from rclpy.action import ActionClient
-from action_msgs.msg import GoalStatus
 from std_srvs.srv import Trigger
 from rclpy.executors import MultiThreadedExecutor
 
-from team_ros_interfaces.srv import StartPatrol, SetInitialPose
+from team_ros_interfaces.srv import StartPatrol, SetInitialPose, NavigateToWaypoint
 from team_ros_interfaces.msg import PatrolStatus
 
 from .patrol_types import PatrolState, PatrolEvent, Waypoint
 from .patrol_route import PatrolRoute
 from .waypoint_task_processor import WaypointTaskProcessor
-from nav2_msgs.action import NavigateToPose
+
+
+from rclpy.callback_groups import ReentrantCallbackGroup
 
 
 class PatrolManager(Node):
-    """순찰 관리 노드 (락 프리 직관적 구조)"""
+    """순찰 시나리오 오케스트레이션 전담 노드"""
 
     def __init__(self):
         super().__init__("patrol_manager")
 
+        self.cb_group = ReentrantCallbackGroup()
         self.route = PatrolRoute()
         self.task_processor = WaypointTaskProcessor(
             capture_callback=self._request_capture_image,
@@ -38,16 +39,17 @@ class PatrolManager(Node):
         )
 
         self.state = PatrolState.IDLE
-        self._current_goal_handle = None
         self._patrol_thread = None
         self._stop_requested = False
 
-        # 통신 인터페이스 설정
+        # 통신 인터페이스 설정 (navigation_manager 서비스 클라이언트 활용)
         self._set_service()
         self.status_pub = self.create_publisher(PatrolStatus, "/patrol_status", 10)
-        self.nav_client = ActionClient(self, NavigateToPose, "/navigate_to_pose")
         self.set_initial_pose_client = self.create_client(
-            SetInitialPose, "/set_initial_pose"
+            SetInitialPose, "/set_initial_pose", callback_group=self.cb_group
+        )
+        self.nav_client = self.create_client(
+            NavigateToWaypoint, "/navigate_to_waypoint", callback_group=self.cb_group
         )
 
         # 주기적 상태 발행 타이머 (1.0초 간격)
@@ -56,16 +58,16 @@ class PatrolManager(Node):
 
     def _set_service(self):
         self.start_srv = self.create_service(
-            StartPatrol, "/start_patrol", self.handle_start_patrol
+            StartPatrol, "/start_patrol", self.handle_start_patrol, callback_group=self.cb_group
         )
         self.stop_srv = self.create_service(
-            Trigger, "/stop_patrol", self.handle_stop_patrol
+            Trigger, "/stop_patrol", self.handle_stop_patrol, callback_group=self.cb_group
         )
         self.resume_srv = self.create_service(
-            Trigger, "/resume_patrol", self.handle_resume_patrol
+            Trigger, "/resume_patrol", self.handle_resume_patrol, callback_group=self.cb_group
         )
         self.cancel_srv = self.create_service(
-            Trigger, "/cancel_patrol", self.handle_cancel_patrol
+            Trigger, "/cancel_patrol", self.handle_cancel_patrol, callback_group=self.cb_group
         )
 
     def _request_capture_image(self) -> bool:
@@ -83,7 +85,7 @@ class PatrolManager(Node):
         self._publish_status(event)
 
     # =============================================================
-    # Service Handlers (Lock-Free)
+    # Service Handlers
     # =============================================================
     def handle_start_patrol(self, request, response) -> StartPatrol.Response:
         self.get_logger().info(f"===> [SERVICE CALL] /start_patrol (route_id='{request.route_id}')")
@@ -115,9 +117,6 @@ class PatrolManager(Node):
             return response
 
         self._stop_requested = True
-        if self._current_goal_handle is not None:
-            self._current_goal_handle.cancel_goal_async()
-
         self._set_state(PatrolState.PAUSED)
         response.success = True
         response.message = f"순찰 중단됨 (인덱스 {self.route.current_index})"
@@ -138,9 +137,6 @@ class PatrolManager(Node):
 
     def handle_cancel_patrol(self, request, response) -> Trigger.Response:
         self._stop_requested = True
-        if self._current_goal_handle is not None:
-            self._current_goal_handle.cancel_goal_async()
-
         self.route.reset()
         self._set_state(PatrolState.IDLE, event=PatrolEvent.PATROL_CANCELLED)
         response.success = True
@@ -148,7 +144,7 @@ class PatrolManager(Node):
         return response
 
     # =============================================================
-    # Worker Thread Execution (Lock-Free)
+    # Worker Thread Execution
     # =============================================================
     def _start_patrol_thread(self):
         if self._patrol_thread is not None and self._patrol_thread.is_alive():
@@ -208,7 +204,7 @@ class PatrolManager(Node):
                 self.get_logger().info(f"[PATROL] ===== 지점 이동 시작: '{wp.id}' (Index {self.route.current_index}) =====")
                 self._set_state(PatrolState.MOVING)
 
-                # 내비게이션 이동 수행
+                # navigation_manager 노드를 통해 주행 수행 (계층 분리)
                 move_success = self._move_to_waypoint(wp)
 
                 if self._stop_requested:
@@ -248,68 +244,34 @@ class PatrolManager(Node):
             self._set_state(PatrolState.FAILED, event=PatrolEvent.SYSTEM_ERROR)
 
     def _move_to_waypoint(self, wp: Waypoint) -> bool:
-        """Nav2 내비게이션 액션 호출 및 이동 대기 (표준 ROS 2 방식)"""
-        if not self.nav_client.wait_for_server(timeout_sec=10.0):
-            self.get_logger().error("Nav2 ActionServer (/navigate_to_pose) 연결 실패.")
+        """navigation_manager 서비스(/navigate_to_waypoint)를 통한 내비게이션 위임 호출"""
+        if not self.nav_client.wait_for_service(timeout_sec=10.0):
+            self.get_logger().error("NavigationManager 서비스 (/navigate_to_waypoint) 연결 실패.")
             return False
 
-        cy = math.cos(wp.yaw * 0.5)
-        sy = math.sin(wp.yaw * 0.5)
+        req = NavigateToWaypoint.Request()
+        req.x = wp.x
+        req.y = wp.y
+        req.yaw = wp.yaw
+        req.frame_id = self.route.frame_id or "map"
 
-        goal_msg = NavigateToPose.Goal()
-        goal_msg.pose.header.frame_id = "map"
-        goal_msg.pose.header.stamp = self.get_clock().now().to_msg()
-        goal_msg.pose.pose.position.x = wp.x
-        goal_msg.pose.pose.position.y = wp.y
-        goal_msg.pose.pose.position.z = 0.0
-        goal_msg.pose.pose.orientation.x = 0.0
-        goal_msg.pose.pose.orientation.y = 0.0
-        goal_msg.pose.pose.orientation.z = sy
-        goal_msg.pose.pose.orientation.w = cy
+        self.get_logger().info(
+            f"NavigationManager로 이동 요청 전송: Waypoint '{wp.id}' (x={wp.x:.2f}, y={wp.y:.2f})"
+        )
+        fut = self.nav_client.call_async(req)
 
-        # 목표 수락 대기 (1.0초 간격으로 최대 3회 재시도)
-        goal_handle = None
-        for attempt in range(3):
-            self.get_logger().info(f"Nav2 목표 발송: Waypoint '{wp.id}' (x={wp.x:.2f}, y={wp.y:.2f})")
-            send_goal_fut = self.nav_client.send_goal_async(goal_msg)
-
-            while not send_goal_fut.done():
-                if self._stop_requested:
-                    return False
-                time.sleep(0.05)
-
-            goal_handle = send_goal_fut.result()
-            if self._stop_requested:
-                goal_handle.cancel_goal_async()
-                return False
-            self._current_goal_handle = goal_handle
-
-            if goal_handle.accepted:
-                break
-
-            time.sleep(1.0)
-
-        if not goal_handle or not goal_handle.accepted:
-            self.get_logger().error(f"Waypoint '{wp.id}' 목표가 Nav2에 의해 거부되었습니다.")
-            self._current_goal_handle = None
-            return False
-
-        self.get_logger().info(f"Waypoint '{wp.id}' 목표 수락됨. 자율주행 진행 중...")
-        result_fut = goal_handle.get_result_async()
-
-        while not result_fut.done():
+        while not fut.done():
             if self._stop_requested:
                 return False
             time.sleep(0.05)
 
-        self._current_goal_handle = None
-
-        result = result_fut.result()
-        if result.status == GoalStatus.STATUS_SUCCEEDED:
-            self.get_logger().info(f"Waypoint '{wp.id}' 자율주행 도착 성공!")
+        res = fut.result()
+        if res and res.success:
+            self.get_logger().info(f"Waypoint '{wp.id}' 도착 완료!")
             return True
 
-        self.get_logger().warn(f"Waypoint '{wp.id}' 주행 실패 (상태: {result.status})")
+        msg = res.message if res else "응답 없음"
+        self.get_logger().warn(f"Waypoint '{wp.id}' 이동 실패: {msg}")
         return False
 
     def _publish_status(self, event: PatrolEvent = PatrolEvent.NONE):
