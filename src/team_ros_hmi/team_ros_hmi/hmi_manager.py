@@ -1,0 +1,182 @@
+"""
+hmi_manager.py
+team_ros_hmi - Human-Machine Interface (HMI) Manager Node
+======================================================================
+- 로봇의 시청각 표현(시각 LED, 청각 Audio/TTS) 및 인간 인터랙션을 전담 관리합니다.
+- 외부 TTS/오디오 출력 노드(robot_audio_output)와 /audio/command (AudioCommand) 토픽으로 연동됩니다.
+- ROS 2 프로세스 캡슐화 원칙에 따라 노드 내부의 모든 메서드와 멤버 변수는 Private(_)으로 은닉됩니다.
+"""
+
+import subprocess
+import rclpy
+from rclpy.node import Node
+from std_msgs.msg import String
+
+from team_ros_interfaces.msg import PatrolStatus, AudioCommand
+
+
+class HmiManager(Node):
+    """로봇 시청각 피드백 및 HMI 인터페이스 전담 노드 (완전 캡슐화)"""
+
+    def __init__(self):
+        super().__init__("hmi_manager")
+
+        # Private 멤버 변수 설정
+        self.declare_parameter("sound_enabled", True)
+        self._sound_enabled = self.get_parameter("sound_enabled").value
+        self._last_state = -1
+        self._last_waypoint_id = ""
+
+        # Private Publisher 생성
+        self._led_pub = self.create_publisher(String, "/actuator/led", 10)
+        self._audio_pub = self.create_publisher(AudioCommand, "/audio/command", 10)
+
+        # Private Subscription 생성
+        self.create_subscription(
+            PatrolStatus, "/patrol_status", self._on_patrol_status, 10
+        )
+        self.create_subscription(
+            String, "/hmi/command", self._on_hmi_command, 10
+        )
+
+        self.get_logger().info("HmiManager 노드가 성공적으로 시작되었습니다. (/audio/command 연동 완료)")
+
+    # =============================================================
+    # Private Helper & Callback Methods (완전 캡슐화)
+    # =============================================================
+    def _publish_audio(
+        self, text: str = "", sound_id: str = "", audio_type: int = AudioCommand.TYPE_TTS
+    ):
+        """Private Helper: AudioCommand 토픽 발행 전용 함수"""
+        if not self._sound_enabled:
+            return
+
+        self.get_logger().info(
+            f"[HMI_AUDIO] 음성/사운드 전송 (type={audio_type}, sound_id='{sound_id}', text='{text}')"
+        )
+
+        cmd = AudioCommand()
+        cmd.type = audio_type
+        cmd.text = text
+        cmd.sound_id = sound_id
+        cmd.volume = 1.0
+        cmd.repeat = 1
+
+        self._audio_pub.publish(cmd)
+        self._play_fallback_sound(sound_id)
+
+    def _speak(self, text: str):
+        """Private Helper: 단순 TTS 읽기"""
+        self._publish_audio(text=text, sound_id="", audio_type=AudioCommand.TYPE_TTS)
+
+    def _play_effect(self, sound_id: str):
+        """Private Helper: 단순 효과음 재생"""
+        self._publish_audio(text="", sound_id=sound_id, audio_type=AudioCommand.TYPE_EFFECT)
+
+    def _speak_with_effect(self, text: str, sound_id: str):
+        """Private Helper: 효과음 + TTS 조합 동시 재생"""
+        self._publish_audio(
+            text=text, sound_id=sound_id, audio_type=AudioCommand.TYPE_TTS_AND_EFFECT
+        )
+
+    def _set_led_color(self, color_name: str):
+        """Private Helper: LED 색상 제어"""
+        self.get_logger().info(f"[HMI_LED] LED 색상 변경: '{color_name}'")
+        msg = String()
+        msg.data = color_name
+        self._led_pub.publish(msg)
+
+    def _play_fallback_sound(self, sound_id: str):
+        """Private Helper: OS 내장 사운드 Fallback 재생 (시스템 로컬 테스트용)"""
+        try:
+            if sound_id in ["waypoint", "ARRIVED"]:
+                subprocess.Popen(["canberra-gtk-play", "--id=message-new-instant"], stderr=subprocess.DEVNULL)
+            elif sound_id in ["goal", "FINISHED"]:
+                subprocess.Popen(["canberra-gtk-play", "--id=complete-media"], stderr=subprocess.DEVNULL)
+            elif sound_id in ["warning", "error", "FIRE"]:
+                subprocess.Popen(["canberra-gtk-play", "--id=dialog-warning"], stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+
+    def _on_patrol_status(self, msg: PatrolStatus):
+        """Private Callback: 순찰 상태 변화 이벤트 수신"""
+        current_state = msg.state
+        current_wp = msg.current_waypoint_id
+
+        # STATE_IDLE (0): 순찰 대기 중 (STANDBY) 1회 발동
+        if current_state == PatrolStatus.STATE_IDLE and self._last_state != PatrolStatus.STATE_IDLE:
+            self.get_logger().info("[HMI] 순찰 대기(STANDBY) 상태 피드백 작동!")
+            self._set_led_color("BLUE_ON")
+            self._speak_with_effect(
+                text="순찰 대기 상태입니다.", sound_id="standby"
+            )
+
+        # STATE_MOVING (1): 순찰 시작 (IDLE -> MOVING 전이 순간 1회 발동)
+        elif current_state == PatrolStatus.STATE_MOVING and self._last_state == PatrolStatus.STATE_IDLE:
+            route_info = msg.route_id or "지정된 경로"
+            self.get_logger().info(f"[HMI] 순찰 시작 피드백 작동! (경로: {route_info})")
+            self._set_led_color("BLUE_FLASH")
+            self._speak_with_effect(
+                text=f"{route_info} 순찰을 시작합니다.", sound_id="start"
+            )
+
+        # STATE_EXECUTING_TASK (2): 경유지 도착 태스크 수행 중
+        elif current_state == PatrolStatus.STATE_EXECUTING_TASK:
+            if self._last_state != PatrolStatus.STATE_EXECUTING_TASK or self._last_waypoint_id != current_wp:
+                wp_name = current_wp or f"{msg.current_waypoint_index + 1}번"
+                self.get_logger().info(f"[HMI] 경유지 '{wp_name}' 도착 피드백 작동!")
+                self._set_led_color("GREEN_FLASH")
+                self._speak_with_effect(
+                    text=f"{wp_name} 경유지에 도착했습니다.", sound_id="waypoint"
+                )
+                self._last_waypoint_id = current_wp
+
+        # STATE_COMPLETED (4): 순찰 완수
+        elif current_state == PatrolStatus.STATE_COMPLETED and self._last_state != PatrolStatus.STATE_COMPLETED:
+            self.get_logger().info("[HMI] 순찰 완수 축하 피드백 작동!")
+            self._set_led_color("BLUE_RAINBOW")
+            self._speak_with_effect(
+                text="모든 순찰 구역 탐색을 완수하였습니다.", sound_id="goal"
+            )
+
+        # STATE_FAILED (5): 순찰 이상 발생
+        elif current_state == PatrolStatus.STATE_FAILED and self._last_state != PatrolStatus.STATE_FAILED:
+            self.get_logger().warn("[HMI] 순찰 이상/실패 피드백 작동!")
+            self._set_led_color("RED_BLINK")
+            self._speak_with_effect(
+                text="경고! 순찰 중 이상 상태가 발생했습니다.", sound_id="error"
+            )
+
+        self._last_state = current_state
+
+    def _on_hmi_command(self, msg: String):
+        """Private Callback: /hmi/command 직접 명령 수신"""
+        cmd = msg.data.upper()
+        self.get_logger().info(f"[HMI] 직접 명령어 수신: '{cmd}'")
+
+        if cmd == "ARRIVED":
+            self._set_led_color("GREEN_FLASH")
+            self._speak_with_effect(text="목적지에 도착했습니다.", sound_id="waypoint")
+        elif cmd == "FIRE":
+            self._set_led_color("RED_BLINK")
+            self._speak_with_effect(
+                text="화재가 감지되었습니다! 비상상태입니다.", sound_id="warning"
+            )
+        elif cmd == "NORMAL":
+            self._set_led_color("BLUE_ON")
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = HmiManager()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == "__main__":
+    main()
