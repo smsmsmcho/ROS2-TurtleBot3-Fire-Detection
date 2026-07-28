@@ -141,9 +141,9 @@ class RobotStateManager(Node):
             elif msg.state == 5 or msg.event in [2, 3]:
                 self.get_logger().warn("순찰 실패 상태 수신: ANOMALY_CHECK 전이")
                 self._dispatch_event(Event.NAVIGATION_FAILED)
-            # STATE_IDLE (0) - 취소(Cancel) 처리 시 IDLE 상태로 되돌아옴
-            elif msg.state == 0:
-                self.get_logger().info("순찰 취소(IDLE) 수신: FSM 상태를 STANDBY로 복구")
+            # EVENT_PATROL_CANCELLED (4) - 취소(Cancel) 처리 시에만 STANDBY 상태로 되돌아옴
+            elif msg.event == 4:
+                self.get_logger().info("순찰 취소 이벤트 수신: FSM 상태를 STANDBY로 복구")
                 self._dispatch_event(Event.CANCEL_PATROL)
 
         # self.create_subscription(

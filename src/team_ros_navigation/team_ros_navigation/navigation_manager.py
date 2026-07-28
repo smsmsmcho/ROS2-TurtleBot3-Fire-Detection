@@ -2,17 +2,15 @@
 navigation_manager.py
 team_ros_navigation - Navigation Manager Node
 ======================================================================
-- Nav2 연동 및 내비게이션 상태/목표 관리를 담당하는 노드입니다.
-- /set_initial_pose 서비스를 제공하여 AMCL 초기 위치를 보정합니다.
-- /navigate_to_pose 액션 서버와 인터페이스하여 이동을 관리합니다.
+- 실제 Nav2 스택과 연동할 때 AMCL 초기 위치 보정 서비스(/set_initial_pose) 및
+  지도/네비게이션 보조 기능을 제공하는 관리 노드입니다.
+- 자율주행 ActionServer (/navigate_to_pose)는 Nav2의 bt_navigator가 전담하도록 위임합니다.
 """
 
 import math
 import time
 import rclpy
 from rclpy.node import Node
-from rclpy.action import ActionServer, GoalResponse, CancelResponse
-from nav2_msgs.action import NavigateToPose
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from team_ros_interfaces.srv import SetInitialPose
 
@@ -34,8 +32,18 @@ def euler_to_quaternion(yaw, pitch=0.0, roll=0.0):
     return qx, qy, qz, qw
 
 
+from rclpy.qos import QoSProfile, QoSDurabilityPolicy, QoSReliabilityPolicy
+
+# AMCL /initialpose 전용 QoS 설정 (TRANSIENT_LOCAL + RELIABLE - AMCL 수신 조건 100% 일치)
+initial_pose_qos = QoSProfile(
+    depth=10,
+    reliability=QoSReliabilityPolicy.RELIABLE,
+    durability=QoSDurabilityPolicy.TRANSIENT_LOCAL,
+)
+
+
 class NavigationManager(Node):
-    """내비게이션 관리 노드"""
+    """실제 Nav2 연동 내비게이션 관리 노드"""
 
     def __init__(self):
         super().__init__("navigation_manager")
@@ -43,16 +51,15 @@ class NavigationManager(Node):
         for name, default_val in [
             ("use_sim_time", False),
             ("autostart", True),
-            ("goal_timeout", 60.0),
             ("global_frame", "map"),
             ("robot_base_frame", "base_link"),
         ]:
             if not self.has_parameter(name):
                 self.declare_parameter(name, default_val)
 
-        # 1. AMCL 초기 위치 발행용 Publisher 생성
+        # 1. AMCL 초기 위치 발행용 Publisher 생성 (AMCL 호환 QoS 적용)
         self.initial_pose_pub = self.create_publisher(
-            PoseWithCovarianceStamped, "/initialpose", 10
+            PoseWithCovarianceStamped, "/initialpose", initial_pose_qos
         )
 
         # 2. AMCL 초기 위치 설정 서비스 생성 (/set_initial_pose)
@@ -60,19 +67,13 @@ class NavigationManager(Node):
             SetInitialPose, "/set_initial_pose", self.handle_set_initial_pose
         )
 
-        self._action_server = ActionServer(
-            self,
-            NavigateToPose,
-            "/navigate_to_pose",
-            execute_callback=self.execute_callback,
-            goal_callback=self.goal_callback,
-            cancel_callback=self.cancel_callback,
+        self.get_logger().info(
+            "NavigationManager 노드가 성공적으로 시작되었습니다. (/set_initial_pose 서비스 제공 중)"
         )
-
-        self.get_logger().info("NavigationManager 노드가 성공적으로 시작되었습니다. (/set_initial_pose 서비스 제공)")
 
     def handle_set_initial_pose(self, request, response) -> SetInitialPose.Response:
         """'/set_initial_pose' 서비스 콜백: AMCL로 위치 보정 메시지를 퍼블리시합니다."""
+        self.get_logger().warn(f"===============> [NAVIGATION_MANAGER] /set_initial_pose 서비스 요청 수신! (x={request.x:.3f}, y={request.y:.3f})")
         frame_id = request.frame_id or "map"
         qx, qy, qz, qw = euler_to_quaternion(request.yaw)
 
@@ -92,47 +93,20 @@ class NavigationManager(Node):
         msg.pose.covariance[7] = 0.25
         msg.pose.covariance[35] = 0.0685
 
-        # AMCL 수신을 보장하기 위해 3회 퍼블리시
-        for _ in range(3):
-            msg.header.stamp = self.get_clock().now().to_msg()
+        # AMCL 수신을 보장하기 위해 5회 퍼블리시
+        for i in range(5):
             self.initial_pose_pub.publish(msg)
             time.sleep(0.05)
 
-        self.get_logger().info(
-            f"AMCL 초기 위치 설정 전송 완료: x={request.x:.3f}, y={request.y:.3f}, yaw={request.yaw:.3f}"
+        self.get_logger().warn(
+            f"===============> [NAVIGATION_MANAGER] AMCL /initialpose 토픽 5회 퍼블리시 완료!"
         )
 
         response.success = True
-        response.message = f"AMCL Initial pose (x: {request.x}, y: {request.y}) published successfully"
-        return response
-
-    def goal_callback(self, goal_request):
-        self.get_logger().info("목표 수신: Navigation Goal Accepted")
-        return GoalResponse.ACCEPT
-
-    def cancel_callback(self, goal_handle):
-        self.get_logger().info("목표 취소 요청 수신: Navigation Goal Cancelled")
-        return CancelResponse.ACCEPT
-
-    def execute_callback(self, goal_handle):
-        pose = goal_handle.request.pose
-        self.get_logger().info(
-            f"이동 시작 - Target Position: x={pose.pose.position.x:.2f}, y={pose.pose.position.y:.2f}"
+        response.message = (
+            f"AMCL Initial pose (x: {request.x}, y: {request.y}) published successfully"
         )
-
-        step_interval = 0.2
-        steps = int(10.0 / step_interval)
-
-        for step in range(steps):
-            if goal_handle.is_cancel_requested:
-                goal_handle.canceled()
-                self.get_logger().info("이동 작업 취소됨.")
-                return NavigateToPose.Result()
-            time.sleep(step_interval)
-
-        goal_handle.succeed()
-        self.get_logger().info("목표 지점 도착 완료.")
-        return NavigateToPose.Result()
+        return response
 
 
 def main(args=None):

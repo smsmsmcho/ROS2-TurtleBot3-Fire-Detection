@@ -23,6 +23,7 @@ uint8 EVENT_NONE              = 0    # 이벤트 없음 (일반 상태 보정용
 uint8 EVENT_PATROL_FINISHED   = 1    # 순찰 완수
 uint8 EVENT_NAVIGATION_FAILED = 2    # 이동 실패
 uint8 EVENT_TASK_FAILED       = 3    # 지점 태스크(촬영 등) 실패
+uint8 EVENT_PATROL_CANCELLED  = 4    # 순찰 취소됨
 
 # 순간적으로 발생한 이벤트 (평시에는 EVENT_NONE)
 uint8 event

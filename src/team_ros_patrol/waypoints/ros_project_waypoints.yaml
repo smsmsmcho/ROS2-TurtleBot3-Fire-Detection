@@ -48,7 +48,6 @@ waypoints:
 trajectories:
 - name: Traj1
   waypoints:
-  - wp1
   - wp3
   - wp5
   - wp7

@@ -32,6 +32,7 @@ class PatrolEvent(IntEnum):
     PATROL_FINISHED = 1  # 모든 순찰 지점 완수 완료
     NAVIGATION_FAILED = 2  # Waypoint 이동 중 실패 발생
     TASK_FAILED = 3  # 지점 태스크(사진 촬영 등) 수행 중 실패 발생
+    PATROL_CANCELLED = 4  # 사용자 취소에 의해 순찰 중단됨
 
 
 class WaypointTaskType(IntEnum):
