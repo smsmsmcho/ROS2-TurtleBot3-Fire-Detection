@@ -35,9 +35,21 @@ def generate_launch_description():
         }]
     )
 
+    sound_player_node = Node(
+        package='team_ros_hmi',
+        executable='sound_player',
+        name='sound_player',
+        output='screen',
+        parameters=[{
+            'use_sim_time': use_sim_time,
+            'enable_tts': sound_enabled,
+        }]
+    )
+
     ld = LaunchDescription()
     ld.add_action(declare_use_sim_time_cmd)
     ld.add_action(declare_sound_enabled_cmd)
     ld.add_action(hmi_manager_node)
+    ld.add_action(sound_player_node)
 
     return ld

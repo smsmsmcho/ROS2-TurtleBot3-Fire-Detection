@@ -28,6 +28,7 @@ setup(
     entry_points={
         'console_scripts': [
             'hmi_manager = team_ros_hmi.hmi_manager:main',
+            'sound_player = team_ros_hmi.sound_player:main',
         ],
     },
 )
