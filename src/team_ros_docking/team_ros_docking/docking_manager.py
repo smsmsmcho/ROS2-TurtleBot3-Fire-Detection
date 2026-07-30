@@ -28,24 +28,7 @@ from sensor_msgs.msg import BatteryState, CameraInfo, CompressedImage
 from std_msgs.msg import Bool, String
 
 from .aruco_detector import ArucoVisualDetector, ArucoObservation
-
-
-# ==============================================================================
-# 도킹 FSM 세부 상태 정의
-# ==============================================================================
-class DockState(Enum):
-    """
-    ArUco 마커 기반 정밀 도킹 상태 제어 Enum
-    """
-    SEARCH_MARKER = 'SEARCH_MARKER'
-    APPROACH_PRE_DOCK = 'APPROACH_PRE_DOCK'
-    ALIGN_DOCK_AXIS = 'ALIGN_DOCK_AXIS'
-    FINAL_APPROACH = 'FINAL_APPROACH'
-    CONTACT_PUSH = 'CONTACT_PUSH'
-    CHARGE_VERIFY = 'CHARGE_VERIFY'
-    DOCKED = 'DOCKED'
-    RECOVERY_BACKUP = 'RECOVERY_BACKUP'
-    FAILED = 'FAILED'
+from .docking_types import DockState
 
 
 # ==============================================================================
