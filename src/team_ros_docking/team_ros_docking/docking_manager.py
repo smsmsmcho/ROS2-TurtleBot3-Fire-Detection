@@ -3,8 +3,7 @@
 docking_manager.py
 team_ros_docking - Docking / Return Home Manager Node
 ======================================================================
-- ArUco 마커 정밀 시각 도킹 및 파킹 동작 제어 전담 노드입니다.
-- 비전 검출 모듈(ArucoVisualDetector) 및 운동학 제어기(DockingController)를 조합하여 FSM 시나리오를 수행합니다.
+- /start_docking 서비스 수신 시 도킹 대기점까지 Nav2 자율주행 후, ArUco 정밀 시각 도킹을 수행하는 전담 노드입니다.
 """
 
 import math
@@ -14,6 +13,7 @@ import cv2
 import rclpy
 from rclpy.duration import Duration
 from rclpy.node import Node
+from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.qos import (
     QoSProfile,
     ReliabilityPolicy,
@@ -25,7 +25,9 @@ from cv_bridge import CvBridge, CvBridgeError
 from geometry_msgs.msg import Twist
 from sensor_msgs.msg import BatteryState, CameraInfo, CompressedImage
 from std_msgs.msg import Bool, String
+from std_srvs.srv import Trigger
 
+from team_ros_interfaces.srv import NavigateToWaypoint
 from .aruco_detector import ArucoVisualDetector, ArucoObservation
 from .docking_types import DockState
 from .docking_controller import DockingController
@@ -41,6 +43,8 @@ class DockingManager(Node):
 
     def __init__(self) -> None:
         super().__init__('docking_manager')
+
+        self.cb_group = ReentrantCallbackGroup()
 
         # ----------------------------------------------------------------------
         # 1. ROS 2 Parameter 선언 및 로딩
@@ -74,14 +78,14 @@ class DockingManager(Node):
         )
 
         # ----------------------------------------------------------------------
-        # 3. 내부 상태 관리 변수 초기화
+        # 3. 내부 상태 관리 변수 초기화 (초기 상태: IDLE)
         # ----------------------------------------------------------------------
         self.latest_observation: Optional[ArucoObservation] = None
         self.last_marker_time = self.get_clock().now() - Duration(seconds=999.0)
         self.latest_battery: Optional[BatteryState] = None
         self.last_battery_time = self.get_clock().now() - Duration(seconds=999.0)
 
-        self.state = DockState.SEARCH_MARKER
+        self.state = DockState.IDLE
         self.state_enter_time = self.get_clock().now()
         self.docking_start_time = self.get_clock().now()
         self.last_log_time = self.get_clock().now() - Duration(seconds=999.0)
@@ -89,8 +93,22 @@ class DockingManager(Node):
         self.last_tracking_angular_z = 0.0
 
         # ----------------------------------------------------------------------
-        # 4. ROS 2 퍼블리셔 / 서브스크라이버 설정
+        # 4. ROS 2 서비스, 퍼블리셔 및 클라이언트 설정
         # ----------------------------------------------------------------------
+        # (1) 서비스 서버
+        self.start_dock_srv = self.create_service(
+            Trigger, '/start_docking', self.handle_start_docking, callback_group=self.cb_group
+        )
+        self.cancel_dock_srv = self.create_service(
+            Trigger, '/cancel_docking', self.handle_cancel_docking, callback_group=self.cb_group
+        )
+
+        # (2) navigation_manager 클라이언트
+        self.nav_client = self.create_client(
+            NavigateToWaypoint, '/navigate_to_waypoint', callback_group=self.cb_group
+        )
+
+        # (3) 센서 서브스크라이버 & 퍼블리셔
         sensor_qos = QoSProfile(
             reliability=ReliabilityPolicy.BEST_EFFORT,
             durability=DurabilityPolicy.VOLATILE,
@@ -117,8 +135,79 @@ class DockingManager(Node):
         self.control_timer = self.create_timer(timer_period, self.control_loop)
 
         self.get_logger().info(
-            f'DockingManager 노드가 시작되었습니다. (DockingController 모듈 분리 완료, marker_id={self.target_marker_id})'
+            f'DockingManager 노드가 시작되었습니다. (/start_docking 서비스 대기 중, target_marker_id={self.target_marker_id})'
         )
+
+    # ==========================================================================
+    # Service Handlers
+    # ==========================================================================
+    def handle_start_docking(self, request, response) -> Trigger.Response:
+        """'/start_docking' 서비스 수신 시 도킹 시나리오 개시"""
+        self.get_logger().info("===> [SERVICE CALL] /start_docking 수신")
+
+        if self.state not in [DockState.IDLE, DockState.DOCKED, DockState.FAILED]:
+            response.success = False
+            response.message = f"도킹 시작 불가 상태: {self.state.value}"
+            return response
+
+        self.retry_count = 0
+        self.docking_start_time = self.get_clock().now()
+        self.transition_to(DockState.NAVIGATE_TO_WAIT_POINT, '도킹 명령 수신')
+
+        # 1단계: 도킹 대기점 자율주행 실행
+        self._navigate_to_dock_wait_point()
+
+        response.success = True
+        response.message = "도킹 복귀 시나리오가 시작되었습니다."
+        return response
+
+    def handle_cancel_docking(self, request, response) -> Trigger.Response:
+        """'/cancel_docking' 서비스 수신 시 도킹 시나리오 즉시 취소"""
+        self.get_logger().info("===> [SERVICE CALL] /cancel_docking 수신")
+        self.publish_stop()
+        self.transition_to(DockState.IDLE, '도킹 취소 요청 수신')
+
+        response.success = True
+        response.message = "도킹 작업이 취소되고 IDLE 상태로 복구되었습니다."
+        return response
+
+    def _navigate_to_dock_wait_point(self) -> None:
+        """1단계: navigation_manager를 이용해 도킹 대기점 좌표까지 자율주행 호출"""
+        self.get_logger().info("1단계: 도킹 대기점으로 자율주행을 시작합니다...")
+
+        if not self.nav_client.wait_for_service(timeout_sec=2.0):
+            self.get_logger().warn("/navigate_to_waypoint 서비스를 찾을 수 없습니다. 곧바로 시각 도킹 단계로 진입합니다.")
+            self.transition_to(DockState.SEARCH_MARKER, 'Nav2 서비스 미가용, 시각 도킹 직행')
+            return
+
+        req = NavigateToWaypoint.Request()
+        # docking_config.yaml에서 로딩된 대기점 좌표 할당
+        req.x = self.docking_wait_x
+        req.y = self.docking_wait_y
+        req.yaw = self.docking_wait_yaw
+        req.frame_id = self.docking_wait_frame_id
+
+        self.get_logger().info(
+            f"도킹 대기점 주행 요청 (마커 ID {self.target_marker_id}번): "
+            f"x={req.x:.3f}, y={req.y:.3f}, yaw={req.yaw:.3f}, frame_id={req.frame_id}"
+        )
+        future = self.nav_client.call_async(req)
+        future.add_done_callback(self._on_nav_wait_point_done)
+
+    def _on_nav_wait_point_done(self, future) -> None:
+        """도킹 대기점 자율주행 완료 콜백"""
+        try:
+            res = future.result()
+            if res and res.success:
+                self.get_logger().info("✅ 도킹 대기점 도착 완료! 2단계: ArUco 정밀 시각 도킹 단계 진입")
+                self.transition_to(DockState.SEARCH_MARKER, '도킹 대기점 도착 완료')
+            else:
+                msg = res.message if res else '응답 없음'
+                self.get_logger().warn(f"❌ 도킹 대기점 이동 실패: {msg}")
+                self.transition_to(DockState.FAILED, '도킹 대기점 이동 실패')
+        except Exception as exc:
+            self.get_logger().error(f"도킹 대기점 주행 연동 중 예외 발생: {exc}")
+            self.transition_to(DockState.FAILED, str(exc))
 
     # ==========================================================================
     # ROS 2 Callback 함수
@@ -137,6 +226,10 @@ class DockingManager(Node):
 
     def image_callback(self, msg: CompressedImage) -> None:
         """이미지 수신 시 비전 검출 모듈로 처리를 위임하고 관측 결과만 수신"""
+        # IDLE 또는 대기점 주행 중에는 비전 추적 연산 생략
+        if self.state in [DockState.IDLE, DockState.NAVIGATE_TO_WAIT_POINT]:
+            return
+
         try:
             frame = self.bridge.compressed_imgmsg_to_cv2(msg, desired_encoding='bgr8')
         except CvBridgeError as exc:
@@ -171,6 +264,15 @@ class DockingManager(Node):
     # ==========================================================================
     def control_loop(self) -> None:
         self.publish_state()
+
+        if self.state == DockState.IDLE:
+            self.publish_stop()
+            self.publish_docked(False)
+            return
+
+        if self.state == DockState.NAVIGATE_TO_WAIT_POINT:
+            # Nav2 주행 중에는 별도의 Twist 속도 퍼블리시 생략 (Nav2가 /cmd_vel 제어)
+            return
 
         if self._elapsed(self.docking_start_time) > self.max_docking_time_sec:
             if self.state not in [DockState.DOCKED, DockState.FAILED]:
@@ -481,6 +583,18 @@ class DockingManager(Node):
         self.target_marker_id = int(self.get_parameter('target_marker_id').value)
         self.marker_size_m = float(self.get_parameter('marker_size_m').value)
         self.flip_image = self._get_bool_parameter('flip_image')
+
+        # (3) 도킹 대기점 좌표 설정 (docking_config.yaml 호환)
+        station_prefix = f'docking_stations.station_{self.target_marker_id}'
+        self.declare_parameter(f'{station_prefix}.x', 0.538)
+        self.declare_parameter(f'{station_prefix}.y', 0.569)
+        self.declare_parameter(f'{station_prefix}.yaw', -0.009)
+        self.declare_parameter(f'{station_prefix}.frame_id', 'map')
+
+        self.docking_wait_x = float(self.get_parameter(f'{station_prefix}.x').value)
+        self.docking_wait_y = float(self.get_parameter(f'{station_prefix}.y').value)
+        self.docking_wait_yaw = float(self.get_parameter(f'{station_prefix}.yaw').value)
+        self.docking_wait_frame_id = str(self.get_parameter(f'{station_prefix}.frame_id').value)
 
         self.pre_dock_distance_m = float(self.get_parameter('pre_dock_distance_m').value)
         self.pre_dock_tolerance_m = float(self.get_parameter('pre_dock_tolerance_m').value)

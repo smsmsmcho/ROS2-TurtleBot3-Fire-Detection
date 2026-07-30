@@ -23,6 +23,8 @@ class DockState(Enum):
     RECOVERY_BACKUP    : 도킹 실패/마커 상실 시 일정 거리 후진 후 재시도
     FAILED             : 최대 재시도 횟수 초과 또는 타임아웃으로 인한 도킹 실패
     """
+    IDLE = 'IDLE'
+    NAVIGATE_TO_WAIT_POINT = 'NAVIGATE_TO_WAIT_POINT'
     SEARCH_MARKER = 'SEARCH_MARKER'
     APPROACH_PRE_DOCK = 'APPROACH_PRE_DOCK'
     ALIGN_DOCK_AXIS = 'ALIGN_DOCK_AXIS'
