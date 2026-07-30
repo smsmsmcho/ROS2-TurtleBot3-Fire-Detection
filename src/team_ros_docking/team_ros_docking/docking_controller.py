@@ -29,6 +29,10 @@ class DockingController:
         max_angular_speed_rps: float = 0.80,
         max_reverse_speed_mps: float = 0.050,
         search_angular_speed_rps: float = 0.35,
+        approach_angular_clamp_rps: float = 0.20,
+        align_angular_clamp_rps: float = 0.08,
+        align_bearing_threshold_rad: float = 0.12,
+        align_forward_speed_mps: float = 0.012,
     ) -> None:
         self.k_z = k_z
         self.k_bearing = k_bearing
@@ -43,6 +47,12 @@ class DockingController:
         self.max_angular_speed_rps = max_angular_speed_rps
         self.max_reverse_speed_mps = max_reverse_speed_mps
         self.search_angular_speed_rps = search_angular_speed_rps
+
+        # 추가된 파라미터들
+        self.approach_angular_clamp_rps = approach_angular_clamp_rps
+        self.align_angular_clamp_rps = align_angular_clamp_rps
+        self.align_bearing_threshold_rad = align_bearing_threshold_rad
+        self.align_forward_speed_mps = align_forward_speed_mps
 
     def compute_search_cmd(self, elapsed_sec: float, last_angular_z: float) -> Tuple[float, float]:
         """SEARCH_MARKER: 360도 연속 파노라마 스캔 회전 속도 연산"""
@@ -72,14 +82,14 @@ class DockingController:
     def compute_align_cmd(self, obs: ArucoObservation) -> Tuple[float, float]:
         """ALIGN_DOCK_AXIS: 축 정렬을 위한 선속도 및 조향각속도 연산"""
         angular_z = self.compute_approach_angular(obs.bearing_rad)
-        # 실물 구동이 가능하도록 각속도 제한을 0.35 rad/s로 확보
-        angular_z = self.clamp(angular_z, -0.35, 0.35)
+        # 축 정렬 시에는 매우 부드럽게 회전하도록 각속도를 낮게 제한합니다.
+        angular_z = self.clamp(angular_z, -self.align_angular_clamp_rps, self.align_angular_clamp_rps)
 
         # 방위각 오차가 클 경우 제자리 회전 우선, 오차가 적으면 전진(0.04 m/s)
-        if abs(obs.bearing_rad) > 0.12:
+        if abs(obs.bearing_rad) > self.align_bearing_threshold_rad:
             linear_x = 0.0
         else:
-            linear_x = 0.040
+            linear_x = self.align_forward_speed_mps
 
         return linear_x, angular_z
 
@@ -95,10 +105,10 @@ class DockingController:
         return self.final_approach_speed_mps, angular_z
 
     def compute_approach_angular(self, bearing_rad: float) -> float:
-        """마커 방위각 오차 기반 P-제어 조향 각속도 연산 (부드러운 조향 캡 0.20 rad/s 적용)"""
+        """마커 방위각 오차 기반 P-제어 조향 각속도 연산 (부드러운 조향 캡 적용)"""
         angular_z = -self.k_bearing * bearing_rad
         # 직진 접근 주행 중 팽이 회전을 방지하고 전진 주동력을 유지하기 위해 조향 각속도를 0.20 rad/s 이하로 제한
-        return self.clamp(angular_z, -0.20, 0.20)
+        return self.clamp(angular_z, -self.approach_angular_clamp_rps, self.approach_angular_clamp_rps)
 
     def clamp(self, value: float, low: float, high: float) -> float:
         """수치 범주 제한 클램핑"""

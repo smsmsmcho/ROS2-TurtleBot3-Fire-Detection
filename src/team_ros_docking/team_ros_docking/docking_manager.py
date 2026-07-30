@@ -76,6 +76,10 @@ class DockingManager(Node):
             max_angular_speed_rps=self.max_angular_speed_rps,
             max_reverse_speed_mps=self.max_reverse_speed_mps,
             search_angular_speed_rps=self.search_angular_speed_rps,
+            approach_angular_clamp_rps=self.approach_angular_clamp_rps,
+            align_angular_clamp_rps=self.align_angular_clamp_rps,
+            align_bearing_threshold_rad=self.align_bearing_threshold_rad,
+            align_forward_speed_mps=self.align_forward_speed_mps,
         )
 
         # ----------------------------------------------------------------------
@@ -513,7 +517,15 @@ class DockingManager(Node):
     def publish_cmd(self, linear_x: float, angular_z: float) -> None:
         cmd = Twist()
         cmd.linear.x = self.controller.clamp(linear_x, -self.max_reverse_speed_mps, self.max_approach_speed_mps)
-        cmd.angular.z = self.controller.clamp(angular_z, -self.max_angular_speed_rps, self.max_angular_speed_rps)
+
+        # 최대 각속도 제한
+        final_angular_z = self.controller.clamp(angular_z, -self.max_angular_speed_rps, self.max_angular_speed_rps)
+
+        # 모터 데드밴드(정지마찰력) 극복을 위한 최소 회전 속도 강제
+        if 0 < abs(final_angular_z) < self.min_active_angular_speed_rps:
+            final_angular_z = self.min_active_angular_speed_rps * np.sign(final_angular_z)
+
+        cmd.angular.z = final_angular_z
 
         if (
             self.state in [
@@ -577,6 +589,16 @@ class DockingManager(Node):
         self.declare_parameter('k_final_bearing', 1.20)
         self.declare_parameter('k_final_lateral', 0.90)
 
+        # 정렬 단계 미세 조정을 위한 파라미터 (안정적인 제어를 위해 기본값을 낮게 설정)
+        self.declare_parameter('approach_angular_clamp_rps', 0.20)
+        self.declare_parameter('align_angular_clamp_rps', 0.08)
+        self.declare_parameter('align_bearing_threshold_rad', 0.12)
+        self.declare_parameter('align_forward_speed_mps', 0.012)
+
+        self.declare_parameter(
+            'min_active_angular_speed_rps', 0.05,
+            description='모터 데드밴드 극복을 위한 최소 유효 회전 속도 (rad/s)'
+        )
         self.declare_parameter('search_angular_speed_rps', 0.35)
         self.declare_parameter('marker_lost_timeout_sec', 0.70)
         self.declare_parameter('stale_stop_timeout_sec', 0.20)
@@ -637,6 +659,13 @@ class DockingManager(Node):
         self.k_lateral = float(self.get_parameter('k_lateral').value)
         self.k_final_bearing = float(self.get_parameter('k_final_bearing').value)
         self.k_final_lateral = float(self.get_parameter('k_final_lateral').value)
+
+        self.approach_angular_clamp_rps = float(self.get_parameter('approach_angular_clamp_rps').value)
+        self.align_angular_clamp_rps = float(self.get_parameter('align_angular_clamp_rps').value)
+        self.align_bearing_threshold_rad = float(self.get_parameter('align_bearing_threshold_rad').value)
+        self.align_forward_speed_mps = float(self.get_parameter('align_forward_speed_mps').value)
+
+        self.min_active_angular_speed_rps = float(self.get_parameter('min_active_angular_speed_rps').value)
 
         self.search_angular_speed_rps = float(self.get_parameter('search_angular_speed_rps').value)
         self.marker_lost_timeout_sec = float(self.get_parameter('marker_lost_timeout_sec').value)
