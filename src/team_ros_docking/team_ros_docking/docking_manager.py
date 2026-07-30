@@ -4,11 +4,10 @@ docking_manager.py
 team_ros_docking - Docking / Return Home Manager Node
 ======================================================================
 - ArUco 마커 정밀 시각 도킹 및 파킹 동작 제어 전담 노드입니다.
-- 비전 검출 모듈(ArucoVisualDetector)을 통해 관측 결과(ArucoObservation)만 전달받아 FSM 제어를 수행합니다.
+- 비전 검출 모듈(ArucoVisualDetector) 및 운동학 제어기(DockingController)를 조합하여 FSM 시나리오를 수행합니다.
 """
 
 import math
-from enum import Enum
 from typing import Optional
 
 import cv2
@@ -29,6 +28,7 @@ from std_msgs.msg import Bool, String
 
 from .aruco_detector import ArucoVisualDetector, ArucoObservation
 from .docking_types import DockState
+from .docking_controller import DockingController
 
 
 # ==============================================================================
@@ -48,7 +48,7 @@ class DockingManager(Node):
         self._init_parameters()
 
         # ----------------------------------------------------------------------
-        # 2. 비전 검출 모듈 및 내부 상태 관리 변수
+        # 2. 비전 검출 모듈 및 모션 제어기 객체 생성
         # ----------------------------------------------------------------------
         self.bridge = CvBridge()
         self.detector = ArucoVisualDetector(
@@ -58,6 +58,24 @@ class DockingManager(Node):
             flip_image=self.flip_image,
         )
 
+        self.controller = DockingController(
+            k_z=self.k_z,
+            k_bearing=self.k_bearing,
+            k_lateral=self.k_lateral,
+            k_final_bearing=self.k_final_bearing,
+            k_final_lateral=self.k_final_lateral,
+            max_approach_speed_mps=self.max_approach_speed_mps,
+            min_approach_speed_mps=self.min_approach_speed_mps,
+            final_approach_speed_mps=self.final_approach_speed_mps,
+            contact_push_speed_mps=self.contact_push_speed_mps,
+            max_angular_speed_rps=self.max_angular_speed_rps,
+            max_reverse_speed_mps=self.max_reverse_speed_mps,
+            search_angular_speed_rps=self.search_angular_speed_rps,
+        )
+
+        # ----------------------------------------------------------------------
+        # 3. 내부 상태 관리 변수 초기화
+        # ----------------------------------------------------------------------
         self.latest_observation: Optional[ArucoObservation] = None
         self.last_marker_time = self.get_clock().now() - Duration(seconds=999.0)
         self.latest_battery: Optional[BatteryState] = None
@@ -99,11 +117,11 @@ class DockingManager(Node):
         self.control_timer = self.create_timer(timer_period, self.control_loop)
 
         self.get_logger().info(
-            f'DockingManager 노드가 시작되었습니다. (ArucoDetector 분리 적용됨, marker_id={self.target_marker_id})'
+            f'DockingManager 노드가 시작되었습니다. (DockingController 모듈 분리 완료, marker_id={self.target_marker_id})'
         )
 
     # ==========================================================================
-    # ROS 2 Callback 함수 및 이미지 처리 연동
+    # ROS 2 Callback 함수
     # ==========================================================================
     def camera_info_callback(self, msg: CameraInfo) -> None:
         """카메라 파라미터를 비전 검출 모듈로 전달"""
@@ -118,21 +136,19 @@ class DockingManager(Node):
         self.last_battery_time = self.get_clock().now()
 
     def image_callback(self, msg: CompressedImage) -> None:
-        """이미지 수신 시 ArucoVisualDetector로 처리를 위임하고 관측 결과만 수신"""
+        """이미지 수신 시 비전 검출 모듈로 처리를 위임하고 관측 결과만 수신"""
         try:
             frame = self.bridge.compressed_imgmsg_to_cv2(msg, desired_encoding='bgr8')
         except CvBridgeError as exc:
             self.get_logger().warn(f'cv_bridge 이미지 변환 실패: {exc}')
             return
 
-        # 비전 전담 모듈에서 마커 인식 및 포즈 추정 수행
         observation, corners, selected_index = self.detector.process_frame(frame)
 
         if observation is not None:
             self.latest_observation = observation
             self.last_marker_time = self.get_clock().now()
 
-        # 디버그 이미지 렌더링 요청
         if self.enable_debug_image:
             debug_frame = self.detector.draw_debug_image(
                 frame,
@@ -198,17 +214,9 @@ class DockingManager(Node):
             return
 
         elapsed = self._elapsed(self.state_enter_time)
-        initial_direction = -1.0 if self.last_tracking_angular_z > 0.0 else 1.0
-
-        if elapsed < 2.0:
-            direction = initial_direction
-        else:
-            search_phase = int((elapsed - 2.0) / 3.0)
-            direction = -initial_direction if search_phase % 2 == 0 else initial_direction
-
-        angular_z = direction * min(self.search_angular_speed_rps, 0.12)
-        self.publish_cmd(0.0, angular_z)
-        self._throttled_info(f'SEARCH_MARKER: 회전 방향={direction:+.0f}, angular_z={angular_z:+.3f}')
+        linear_x, angular_z = self.controller.compute_search_cmd(elapsed, self.last_tracking_angular_z)
+        self.publish_cmd(linear_x, angular_z)
+        self._throttled_info(f'SEARCH_MARKER: 회전 스캔 제어 angular_z={angular_z:+.3f}')
 
     def handle_approach_pre_dock(self) -> None:
         obs = self.get_tracking_observation('1차 접근 중 마커 유실')
@@ -221,14 +229,8 @@ class DockingManager(Node):
             self.publish_stop()
             return
 
-        linear_x = self.k_z * distance_error
-        if linear_x > 0.0:
-            linear_x = max(self.min_approach_speed_mps, linear_x)
-
-        linear_x = self._clamp(linear_x, -self.max_reverse_speed_mps, self.max_approach_speed_mps)
-        angular_z = self.compute_approach_angular(obs)
+        linear_x, angular_z = self.controller.compute_pre_dock_cmd(obs, self.pre_dock_distance_m)
         self.publish_cmd(linear_x, angular_z)
-
         self._throttled_info(
             f'APPROACH_PRE_DOCK: z={obs.z_m:.3f}, x={obs.x_m:.3f}, '
             f'bearing={obs.bearing_rad:.3f}, cmd=({linear_x:.3f}, {angular_z:.3f})'
@@ -249,10 +251,7 @@ class DockingManager(Node):
             self.transition_to(DockState.FINAL_APPROACH, '도킹 정면 축 정렬 완료')
             return
 
-        angular_z = self.compute_approach_angular(obs)
-        angular_z = self._clamp(angular_z, -0.08, 0.08)
-        linear_x = 0.0 if abs(obs.bearing_rad) > 0.12 else 0.012
-
+        linear_x, angular_z = self.controller.compute_align_cmd(obs)
         self.publish_cmd(linear_x, angular_z)
 
     def handle_final_approach(self) -> None:
@@ -275,15 +274,11 @@ class DockingManager(Node):
             self.publish_stop()
             return
 
-        angular_z = -self.k_final_bearing * obs.bearing_rad - self.k_final_lateral * obs.x_m
-        angular_z = self._clamp(
-            angular_z, -self.max_angular_speed_rps * 0.5, self.max_angular_speed_rps * 0.5
-        )
-
-        self.publish_cmd(self.final_approach_speed_mps, angular_z)
+        linear_x, angular_z = self.controller.compute_final_approach_cmd(obs)
+        self.publish_cmd(linear_x, angular_z)
         self._throttled_info(
             f'FINAL_APPROACH: z={obs.z_m:.3f}, x={obs.x_m:.3f}, '
-            f'bearing={obs.bearing_rad:.3f}, cmd=({self.final_approach_speed_mps:.3f}, {angular_z:.3f})'
+            f'bearing={obs.bearing_rad:.3f}, cmd=({linear_x:.3f}, {angular_z:.3f})'
         )
 
     def handle_contact_push(self) -> None:
@@ -363,10 +358,6 @@ class DockingManager(Node):
 
         return self.latest_observation
 
-    def compute_approach_angular(self, obs: ArucoObservation) -> float:
-        angular_z = -self.k_bearing * obs.bearing_rad
-        return self._clamp(angular_z, -self.max_angular_speed_rps, self.max_angular_speed_rps)
-
     def start_recovery(self, reason: str) -> None:
         self.retry_count += 1
         self.transition_to(DockState.RECOVERY_BACKUP, reason)
@@ -398,8 +389,8 @@ class DockingManager(Node):
 
     def publish_cmd(self, linear_x: float, angular_z: float) -> None:
         cmd = Twist()
-        cmd.linear.x = self._clamp(linear_x, -self.max_reverse_speed_mps, self.max_approach_speed_mps)
-        cmd.angular.z = self._clamp(angular_z, -self.max_angular_speed_rps, self.max_angular_speed_rps)
+        cmd.linear.x = self.controller.clamp(linear_x, -self.max_reverse_speed_mps, self.max_approach_speed_mps)
+        cmd.angular.z = self.controller.clamp(angular_z, -self.max_angular_speed_rps, self.max_angular_speed_rps)
 
         if (
             self.state in [
@@ -428,7 +419,6 @@ class DockingManager(Node):
 
     def _init_parameters(self) -> None:
         """ROS 2 파라미터 선언 및 인스턴스 변수 로딩 헬퍼 함수"""
-        # (1) 토픽 설정
         self.declare_parameter('image_topic', '/camera/image_raw/compressed')
         self.declare_parameter('camera_info_topic', '/camera/camera_info')
         self.declare_parameter('cmd_vel_topic', '/cmd_vel')
@@ -437,13 +427,11 @@ class DockingManager(Node):
         self.declare_parameter('state_topic', '/charging_dock/state')
         self.declare_parameter('docked_topic', '/charging_dock/docked')
 
-        # (2) ArUco 마커 설정
         self.declare_parameter('aruco_dictionary', 'DICT_4X4_50')
         self.declare_parameter('target_marker_id', 16)
         self.declare_parameter('marker_size_m', 0.10)
         self.declare_parameter('flip_image', True)
 
-        # (3) 거리 및 허용 오차
         self.declare_parameter('pre_dock_distance_m', 0.50)
         self.declare_parameter('pre_dock_tolerance_m', 0.06)
         self.declare_parameter('final_dock_distance_m', 0.18)
@@ -452,7 +440,6 @@ class DockingManager(Node):
         self.declare_parameter('final_lateral_limit_m', 0.060)
         self.declare_parameter('final_bearing_limit_rad', 0.100)
 
-        # (4) 속도 제어 파라미터
         self.declare_parameter('control_rate_hz', 10.0)
         self.declare_parameter('max_approach_speed_mps', 0.070)
         self.declare_parameter('min_approach_speed_mps', 0.018)
@@ -461,14 +448,12 @@ class DockingManager(Node):
         self.declare_parameter('max_angular_speed_rps', 0.80)
         self.declare_parameter('max_reverse_speed_mps', 0.040)
 
-        # (5) 비례 제어 (P-Gain) 파라미터
         self.declare_parameter('k_z', 0.45)
         self.declare_parameter('k_bearing', 1.80)
         self.declare_parameter('k_lateral', 1.40)
         self.declare_parameter('k_final_bearing', 1.20)
         self.declare_parameter('k_final_lateral', 0.90)
 
-        # (6) 탐색/재시도/타임아웃 파라미터
         self.declare_parameter('search_angular_speed_rps', 0.28)
         self.declare_parameter('marker_lost_timeout_sec', 0.70)
         self.declare_parameter('stale_stop_timeout_sec', 0.20)
@@ -478,14 +463,12 @@ class DockingManager(Node):
         self.declare_parameter('max_retry_count', 3)
         self.declare_parameter('max_docking_time_sec', 90.0)
 
-        # (7) 배터리 검증 및 디버그
         self.declare_parameter('use_battery_verify', False)
         self.declare_parameter('charge_current_threshold_a', 0.05)
         self.declare_parameter('battery_timeout_sec', 2.0)
         self.declare_parameter('enable_debug_image', True)
         self.declare_parameter('log_throttle_sec', 1.0)
 
-        # 파라미터 값 할당
         self.image_topic = self.get_parameter('image_topic').value
         self.camera_info_topic = self.get_parameter('camera_info_topic').value
         self.cmd_vel_topic = self.get_parameter('cmd_vel_topic').value
@@ -558,10 +541,6 @@ class DockingManager(Node):
         if self._elapsed(self.last_log_time) >= self.log_throttle_sec:
             self.get_logger().info(msg)
             self.last_log_time = self.get_clock().now()
-
-    @staticmethod
-    def _clamp(value: float, low: float, high: float) -> float:
-        return max(low, min(high, value))
 
     def destroy_node(self):
         for _ in range(5):
