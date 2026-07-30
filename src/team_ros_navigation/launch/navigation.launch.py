@@ -11,7 +11,7 @@ from launch_ros.substitutions import FindPackageShare
 
 def generate_launch_description():
     pkg_team_ros_navigation = get_package_share_directory('team_ros_navigation')
-    default_map_file = os.path.join(pkg_team_ros_navigation, 'config', 'ros_project_map.yaml')
+    default_map_file = os.path.join(pkg_team_ros_navigation, 'config', 'mod_project_map.yaml')
 
     # 실행 인자(Launch Arguments) 선언
     declare_use_sim_time_cmd = DeclareLaunchArgument(
