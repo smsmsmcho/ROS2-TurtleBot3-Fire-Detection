@@ -157,6 +157,34 @@ class HmiManager(Node):
         if cmd == "ARRIVED":
             self._set_led_color("GREEN_FLASH")
             self._speak_with_effect(text="목적지에 도착했습니다.", sound_id="waypoint")
+        elif cmd =="FiRE":
+            self._set_led_color("RED_BLINK")
+            self._speak_with_effect(text="화재가 감지되었습니다! 비상상태!",sound_id="warning")
+        elif cmd == "TEMP_HIGH":
+            self._set_led_color("YELLOW_BLINK")
+            self._speak_with_effect(
+                text="온도가 높습니다. 주변 환경을 확인해 주세요.", sound_id="warning"
+            )
+        elif cmd == "HUMIDITY_HIGH":
+            self._set_led_color("YELLOW_BLINK")
+            self._speak_with_effect(
+                text="습도가 높습니다. 주변 환경을 확인해 주세요.", sound_id="warning"
+            )
+        elif cmd == "HUMIDITY_LOW":
+            self._set_led_color("YELLOW_BLINK")
+            self._speak_with_effect(
+                text="습도가 낮습니다. 주변 환경을 확인해 주세요.", sound_id="warning"
+            )
+        elif cmd == "SENSOR_TIMEOUT":
+            self._set_led_color("YELLOW_BLINK")
+            self._speak_with_effect(
+                text="센서 데이터 수신이 지연되고 있습니다.", sound_id="warning"
+            )
+        elif cmd == "EMERGENCY":
+            self._set_led_color("RED_BLINK")
+            self._speak_with_effect(
+                text="비상 버튼이 눌렸습니다.", sound_id="warning"
+            )      
         elif cmd == "FIRE":
             self._set_led_color("RED_BLINK")
             self._speak_with_effect(

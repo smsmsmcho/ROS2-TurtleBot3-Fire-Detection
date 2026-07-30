@@ -43,6 +43,25 @@ def generate_launch_description():
         description='순찰 경로 식별자(ID)'
     )
 
+
+    declare_use_safety_serial_cmd = DeclareLaunchArgument(
+        'use_safety_serial',
+        default_value='true',
+        description='Arduino 센서 시리얼 노드 실행 여부'
+    )
+
+    declare_sensor_port_cmd = DeclareLaunchArgument(
+        'sensor_port',
+        default_value='/dev/ttyACM0',
+        description='Arduino 센서 보드 시리얼 포트'
+    )
+
+    declare_sensor_baudrate_cmd = DeclareLaunchArgument(
+        'sensor_baudrate',
+        default_value='115200',
+        description='Arduino 센서 보드 시리얼 통신 속도'
+    )
+
     declare_initial_state_cmd = DeclareLaunchArgument(
         'initial_state',
         default_value='IDLE',
@@ -55,6 +74,9 @@ def generate_launch_description():
     travel_time = LaunchConfiguration('travel_time')
     map_yaml = LaunchConfiguration('map')
     route_id = LaunchConfiguration('route_id')
+    use_safety_serial = LaunchConfiguration('use_safety_serial')
+    sensor_port = LaunchConfiguration('sensor_port')
+    sensor_baudrate = LaunchConfiguration('sensor_baudrate')
     initial_state = LaunchConfiguration('initial_state')
 
     # 1. State Manager 패키지 Launch 포함
@@ -103,6 +125,19 @@ def generate_launch_description():
         }.items()
     )
 
+    # 5. Safety 센서/환경 감시 패키지 Launch 포함
+    safety_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource([
+            PathJoinSubstitution([FindPackageShare('team_ros_safety'), 'launch', 'safety.launch.py'])
+        ]),
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+            'use_serial': use_safety_serial,
+            'port': sensor_port,
+            'baudrate': sensor_baudrate,
+        }.items()
+    )
+
     # 실행 시작 로그 출력
     log_start = LogInfo(
         msg=[
@@ -122,6 +157,9 @@ def generate_launch_description():
     ld.add_action(declare_travel_time_cmd)
     ld.add_action(declare_map_yaml_cmd)
     ld.add_action(declare_route_id_cmd)
+    ld.add_action(declare_use_safety_serial_cmd)
+    ld.add_action(declare_sensor_port_cmd)
+    ld.add_action(declare_sensor_baudrate_cmd)
     ld.add_action(declare_initial_state_cmd)
 
     ld.add_action(log_start)
@@ -129,5 +167,6 @@ def generate_launch_description():
     ld.add_action(navigation_launch)
     ld.add_action(patrol_launch)
     ld.add_action(hmi_launch)
+    ld.add_action(safety_launch)
 
     return ld
