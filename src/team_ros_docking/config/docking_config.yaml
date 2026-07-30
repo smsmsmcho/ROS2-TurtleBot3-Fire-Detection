@@ -1,0 +1,31 @@
+# docking_config.yaml
+# team_ros_docking - 도킹 대기점 및 ArUco 마커 설정 파일
+# ==============================================================================
+
+docking_manager:
+  ros__parameters:
+    # 기본 타겟 마커 ID (기본값: 16)
+    target_marker_id: 16
+    marker_size_m: 0.10
+    aruco_dictionary: "DICT_4X4_50"
+
+    # 도킹 대기점 목록 (Map Frame 기준)
+    docking_stations:
+      station_16:
+        marker_id: 16
+        x: 0.538
+        y: 0.569
+        yaw: -0.009
+        frame_id: "map"
+
+      station_17:
+        marker_id: 17
+        x: 1.208
+        y: 2.082
+        # -0.009 rad에서 반시계 방향(CCW)으로 90도(+pi/2 = +1.570796 rad) 회전된 값
+        yaw: 1.5618
+        frame_id: "map"
+
+    # 시각 정밀 접근 기본 제어 파라미터
+    pre_dock_distance_m: 0.70
+    final_dock_distance_m: 0.18
