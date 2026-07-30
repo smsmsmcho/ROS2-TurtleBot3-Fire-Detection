@@ -5,7 +5,7 @@ team_ros_hmi - TTS Player Node
 ======================================================================
 - /audio/command (team_ros_interfaces/msg/AudioCommand) 토픽을 수신하여
   gTTS(Google Text-to-Speech)로 텍스트 안내 음성을 재생합니다.
-- 복잡한 MP3 효과음 매핑 로직을 제거하고 순수 TTS 전담 노드로 경량화되었습니다.
+- /audio/set_mute 및 /audio/toggle_mute 서비스를 통한 사운드 뮤트(음소거) 기능 제공.
 """
 
 import os
@@ -18,6 +18,7 @@ import threading
 import rclpy
 from gtts import gTTS
 from rclpy.node import Node
+from std_srvs.srv import SetBool, Trigger
 
 from team_ros_interfaces.msg import AudioCommand
 
@@ -42,6 +43,10 @@ class SoundPlayer(Node):
         self._process_lock = threading.Lock()
         self._audio_queue = queue.Queue()
 
+        # 뮤트 제어 서비스 생성
+        self.create_service(SetBool, "/audio/set_mute", self._handle_set_mute)
+        self.create_service(Trigger, "/audio/toggle_mute", self._handle_toggle_mute)
+
         self._worker_thread = threading.Thread(
             target=self._audio_worker,
             daemon=True
@@ -56,7 +61,29 @@ class SoundPlayer(Node):
         )
 
         self.get_logger().info("sound_player (TTS 전담) 노드가 정상적으로 시작되었습니다.")
-        self.get_logger().info(f"구독 토픽: {self.topic_name}, 언어: {self.tts_language}")
+        self.get_logger().info(f"구독 토픽: {self.topic_name}, 음소거 여부: {not self.enable_tts}")
+
+    def _handle_set_mute(self, request, response) -> SetBool.Response:
+        mute = request.data
+        self.enable_tts = not mute
+        if mute:
+            self._clear_queue()
+            self.stop_audio()
+        response.success = True
+        response.message = f"사운드 뮤트 설정: {'음소거 ON (Muted)' if mute else '음소거 OFF (Unmuted)'}"
+        self.get_logger().info(response.message)
+        return response
+
+    def _handle_toggle_mute(self, request, response) -> Trigger.Response:
+        self.enable_tts = not self.enable_tts
+        is_muted = not self.enable_tts
+        if is_muted:
+            self._clear_queue()
+            self.stop_audio()
+        response.success = True
+        response.message = f"사운드 뮤트 토글: {'음소거 ON (Muted)' if is_muted else '음소거 OFF (Unmuted)'}"
+        self.get_logger().info(response.message)
+        return response
 
     def _audio_command_callback(self, msg: AudioCommand):
         if msg.type == AudioCommand.TYPE_STOP:

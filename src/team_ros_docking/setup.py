@@ -29,6 +29,7 @@ setup(
     entry_points={
         'console_scripts': [
             'docking_manager = team_ros_docking.docking_manager:main',
+            "charging_dock_node = team_ros_docking.charging_dock_node:main",
         ],
     },
 )

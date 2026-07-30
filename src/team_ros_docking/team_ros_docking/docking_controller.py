@@ -3,8 +3,7 @@
 docking_controller.py
 team_ros_docking - Docking Motion Controller Module
 ======================================================================
-- 도킹 각 단계별 로봇 조향/속도 계산 및 비례제어(P-Control) 연산을 전담하는 제어기 모듈입니다.
-- ROS 2 노드 통신과 제어 알고리즘 계산을 분리합니다.
+- 실물 터틀봇(Physical Robot)의 바퀴 모터 정지 마찰력(Friction Deadband)을 고려한 실용 속도 제어기 모듈입니다.
 """
 
 from typing import Tuple
@@ -18,18 +17,18 @@ class DockingController:
 
     def __init__(
         self,
-        k_z: float = 0.45,
+        k_z: float = 0.50,
         k_bearing: float = 1.80,
         k_lateral: float = 1.40,
         k_final_bearing: float = 1.20,
         k_final_lateral: float = 0.90,
-        max_approach_speed_mps: float = 0.070,
-        min_approach_speed_mps: float = 0.018,
-        final_approach_speed_mps: float = 0.025,
-        contact_push_speed_mps: float = 0.010,
+        max_approach_speed_mps: float = 0.100,
+        min_approach_speed_mps: float = 0.040,
+        final_approach_speed_mps: float = 0.050,
+        contact_push_speed_mps: float = 0.040,
         max_angular_speed_rps: float = 0.80,
-        max_reverse_speed_mps: float = 0.040,
-        search_angular_speed_rps: float = 0.28,
+        max_reverse_speed_mps: float = 0.050,
+        search_angular_speed_rps: float = 0.35,
     ) -> None:
         self.k_z = k_z
         self.k_bearing = k_bearing
@@ -46,16 +45,11 @@ class DockingController:
         self.search_angular_speed_rps = search_angular_speed_rps
 
     def compute_search_cmd(self, elapsed_sec: float, last_angular_z: float) -> Tuple[float, float]:
-        """SEARCH_MARKER: 탐색 스캔 회전 속도 연산"""
-        initial_direction = -1.0 if last_angular_z > 0.0 else 1.0
-
-        if elapsed_sec < 2.0:
-            direction = initial_direction
-        else:
-            search_phase = int((elapsed_sec - 2.0) / 3.0)
-            direction = -initial_direction if search_phase % 2 == 0 else initial_direction
-
-        angular_z = direction * min(self.search_angular_speed_rps, 0.12)
+        """SEARCH_MARKER: 360도 연속 파노라마 스캔 회전 속도 연산"""
+        # 좌우 왕복 흔들림을 없애고 360도 한 방향 연속 회전으로 마커를 확실하게 획득
+        direction = -1.0 if last_angular_z < 0.0 else 1.0
+        angular_z = direction * self.search_angular_speed_rps
+        angular_z = self.clamp(angular_z, -self.max_angular_speed_rps, self.max_angular_speed_rps)
         return 0.0, angular_z
 
     def compute_pre_dock_cmd(
@@ -76,12 +70,16 @@ class DockingController:
         return linear_x, angular_z
 
     def compute_align_cmd(self, obs: ArucoObservation) -> Tuple[float, float]:
-        """ALIGN_DOCK_AXIS: 축 정렬을 위한 미세 선속도 및 조향각속도 연산"""
+        """ALIGN_DOCK_AXIS: 축 정렬을 위한 선속도 및 조향각속도 연산"""
         angular_z = self.compute_approach_angular(obs.bearing_rad)
-        angular_z = self.clamp(angular_z, -0.08, 0.08)
+        # 실물 구동이 가능하도록 각속도 제한을 0.35 rad/s로 확보
+        angular_z = self.clamp(angular_z, -0.35, 0.35)
 
-        # 방위각 오차가 클 경우 제자리 회전 우선, 오차가 적으면 천천히 전진
-        linear_x = 0.0 if abs(obs.bearing_rad) > 0.12 else 0.012
+        # 방위각 오차가 클 경우 제자리 회전 우선, 오차가 적으면 전진(0.04 m/s)
+        if abs(obs.bearing_rad) > 0.12:
+            linear_x = 0.0
+        else:
+            linear_x = 0.040
 
         return linear_x, angular_z
 
@@ -97,9 +95,10 @@ class DockingController:
         return self.final_approach_speed_mps, angular_z
 
     def compute_approach_angular(self, bearing_rad: float) -> float:
-        """마커 방위각 오차 기반 P-제어 조향 각속도 연산"""
+        """마커 방위각 오차 기반 P-제어 조향 각속도 연산 (부드러운 조향 캡 0.20 rad/s 적용)"""
         angular_z = -self.k_bearing * bearing_rad
-        return self.clamp(angular_z, -self.max_angular_speed_rps, self.max_angular_speed_rps)
+        # 직진 접근 주행 중 팽이 회전을 방지하고 전진 주동력을 유지하기 위해 조향 각속도를 0.20 rad/s 이하로 제한
+        return self.clamp(angular_z, -0.20, 0.20)
 
     def clamp(self, value: float, low: float, high: float) -> float:
         """수치 범주 제한 클램핑"""

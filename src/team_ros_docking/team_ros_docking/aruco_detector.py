@@ -177,7 +177,7 @@ class ArucoVisualDetector:
         return debug
 
     def _select_marker_index(self, ids_flat: np.ndarray, corners) -> Optional[int]:
-        """target_marker_id와 일치하는 마커 인덱스 선택"""
+        """target_marker_id와 엄격하게 일치하는 마커 인덱스만 선택"""
         target_indices = np.where(ids_flat == self.target_marker_id)[0]
         if len(target_indices) > 0:
             return int(target_indices[0])
@@ -220,11 +220,14 @@ class ArucoVisualDetector:
         tvec = tvecs[0][0]
         rvec = rvecs[0][0]
 
-        x_m = float(tvec[0])
+        z_m = max(float(tvec[2]), 1e-3)
         y_m = float(tvec[1])
-        z_m = float(tvec[2])
 
-        bearing_rad = math.atan2(x_m, max(z_m, 1e-6))
+        # 2D 이미지 센터 기반 방위각 계산 (카메라 프레임 중앙 정렬 시 100% 완전 직진 보장)
+        pixel_dx = float(center[0] - image_width / 2.0)
+        focal_px = float(self.camera_matrix[0, 0]) if self.is_camera_info_ready() else float(image_width * 0.8)
+        bearing_rad = math.atan2(pixel_dx, focal_px)
+        x_m = z_m * math.tan(bearing_rad)
 
         rotation_matrix, _ = cv2.Rodrigues(rvec)
         marker_normal = rotation_matrix[:, 2].astype(np.float64)

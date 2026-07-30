@@ -10,6 +10,7 @@ import math
 from typing import Optional
 
 import cv2
+import numpy as np
 import rclpy
 from rclpy.duration import Duration
 from rclpy.node import Node
@@ -99,6 +100,9 @@ class DockingManager(Node):
         self.start_dock_srv = self.create_service(
             Trigger, '/start_docking', self.handle_start_docking, callback_group=self.cb_group
         )
+        self.start_visual_dock_srv = self.create_service(
+            Trigger, '/start_visual_docking', self.handle_start_visual_docking, callback_group=self.cb_group
+        )
         self.cancel_dock_srv = self.create_service(
             Trigger, '/cancel_docking', self.handle_cancel_docking, callback_group=self.cb_group
         )
@@ -142,8 +146,8 @@ class DockingManager(Node):
     # Service Handlers
     # ==========================================================================
     def handle_start_docking(self, request, response) -> Trigger.Response:
-        """'/start_docking' 서비스 수신 시 도킹 시나리오 개시"""
-        self.get_logger().info("===> [SERVICE CALL] /start_docking 수신")
+        """'/start_docking' 서비스 수신 시 전체 도킹 시나리오 (1단계 Nav2 주행 + 2단계 시각 도킹) 개시"""
+        self.get_logger().info("===> [SERVICE CALL] /start_docking 수신 (전체 시나리오)")
 
         if self.state not in [DockState.IDLE, DockState.DOCKED, DockState.FAILED]:
             response.success = False
@@ -161,6 +165,23 @@ class DockingManager(Node):
         response.message = "도킹 복귀 시나리오가 시작되었습니다."
         return response
 
+    def handle_start_visual_docking(self, request, response) -> Trigger.Response:
+        """'/start_visual_docking' 서비스 수신 시 Nav2/AMCL 이동 없이 곧바로 ArUco 시각 정밀 도킹 시작"""
+        self.get_logger().info("===> [SERVICE CALL] /start_visual_docking 수신 (Nav2 생략, 시각 도킹 단독 직행)")
+
+        if self.state not in [DockState.IDLE, DockState.DOCKED, DockState.FAILED]:
+            response.success = False
+            response.message = f"도킹 시작 불가 상태: {self.state.value}"
+            return response
+
+        self.retry_count = 0
+        self.docking_start_time = self.get_clock().now()
+        self.transition_to(DockState.SEARCH_MARKER, '시각 도킹 단독 실행 수신')
+
+        response.success = True
+        response.message = "Nav2 생략: ArUco 시각 정밀 도킹이 즉시 시작되었습니다."
+        return response
+
     def handle_cancel_docking(self, request, response) -> Trigger.Response:
         """'/cancel_docking' 서비스 수신 시 도킹 시나리오 즉시 취소"""
         self.get_logger().info("===> [SERVICE CALL] /cancel_docking 수신")
@@ -175,9 +196,9 @@ class DockingManager(Node):
         """1단계: navigation_manager를 이용해 도킹 대기점 좌표까지 자율주행 호출"""
         self.get_logger().info("1단계: 도킹 대기점으로 자율주행을 시작합니다...")
 
-        if not self.nav_client.wait_for_service(timeout_sec=2.0):
-            self.get_logger().warn("/navigate_to_waypoint 서비스를 찾을 수 없습니다. 곧바로 시각 도킹 단계로 진입합니다.")
-            self.transition_to(DockState.SEARCH_MARKER, 'Nav2 서비스 미가용, 시각 도킹 직행')
+        if not self.nav_client.wait_for_service(timeout_sec=5.0):
+            self.get_logger().error("❌ /navigate_to_waypoint 서비스(navigation_manager)를 찾을 수 없습니다.")
+            self.transition_to(DockState.FAILED, '/navigate_to_waypoint 서비스 미가용')
             return
 
         req = NavigateToWaypoint.Request()
@@ -265,13 +286,8 @@ class DockingManager(Node):
     def control_loop(self) -> None:
         self.publish_state()
 
-        if self.state == DockState.IDLE:
-            self.publish_stop()
-            self.publish_docked(False)
-            return
-
-        if self.state == DockState.NAVIGATE_TO_WAIT_POINT:
-            # Nav2 주행 중에는 별도의 Twist 속도 퍼블리시 생략 (Nav2가 /cmd_vel 제어)
+        if self.state in [DockState.IDLE, DockState.NAVIGATE_TO_WAIT_POINT]:
+            # IDLE 또는 Nav2 대기점 주행 중에는 /cmd_vel 토픽을 퍼블리시하지 않음 (Nav2 및 순찰 주행 간섭 완전 방지)
             return
 
         if self._elapsed(self.docking_start_time) > self.max_docking_time_sec:
@@ -470,6 +486,11 @@ class DockingManager(Node):
         old_state = self.state
         self.state = new_state
         self.state_enter_time = self.get_clock().now()
+
+        # 대기/종료 상태 전이 시 속도 제어 멈춤(0) 1회 발행
+        if new_state in [DockState.IDLE, DockState.NAVIGATE_TO_WAIT_POINT, DockState.DOCKED, DockState.FAILED]:
+            self.publish_stop()
+
         self.get_logger().info(f'[DOCK_STATE] {old_state.value} -> {new_state.value}. 사유: {reason}')
 
     def get_valid_observation(self) -> Optional[ArucoObservation]:
@@ -530,7 +551,7 @@ class DockingManager(Node):
         self.declare_parameter('docked_topic', '/charging_dock/docked')
 
         self.declare_parameter('aruco_dictionary', 'DICT_4X4_50')
-        self.declare_parameter('target_marker_id', 16)
+        self.declare_parameter('target_marker_id', 17)
         self.declare_parameter('marker_size_m', 0.10)
         self.declare_parameter('flip_image', True)
 
@@ -543,12 +564,12 @@ class DockingManager(Node):
         self.declare_parameter('final_bearing_limit_rad', 0.100)
 
         self.declare_parameter('control_rate_hz', 10.0)
-        self.declare_parameter('max_approach_speed_mps', 0.070)
-        self.declare_parameter('min_approach_speed_mps', 0.018)
-        self.declare_parameter('final_approach_speed_mps', 0.025)
-        self.declare_parameter('contact_push_speed_mps', 0.010)
+        self.declare_parameter('max_approach_speed_mps', 0.100)
+        self.declare_parameter('min_approach_speed_mps', 0.040)
+        self.declare_parameter('final_approach_speed_mps', 0.050)
+        self.declare_parameter('contact_push_speed_mps', 0.040)
         self.declare_parameter('max_angular_speed_rps', 0.80)
-        self.declare_parameter('max_reverse_speed_mps', 0.040)
+        self.declare_parameter('max_reverse_speed_mps', 0.050)
 
         self.declare_parameter('k_z', 0.45)
         self.declare_parameter('k_bearing', 1.80)
@@ -556,7 +577,7 @@ class DockingManager(Node):
         self.declare_parameter('k_final_bearing', 1.20)
         self.declare_parameter('k_final_lateral', 0.90)
 
-        self.declare_parameter('search_angular_speed_rps', 0.28)
+        self.declare_parameter('search_angular_speed_rps', 0.35)
         self.declare_parameter('marker_lost_timeout_sec', 0.70)
         self.declare_parameter('stale_stop_timeout_sec', 0.20)
         self.declare_parameter('contact_push_time_sec', 1.20)
@@ -665,12 +686,17 @@ class DockingManager(Node):
 # ==============================================================================
 # main 실행 함수
 # ==============================================================================
+from rclpy.executors import MultiThreadedExecutor
+
+
 def main(args=None) -> None:
     rclpy.init(args=args)
     node = None
     try:
         node = DockingManager()
-        rclpy.spin(node)
+        executor = MultiThreadedExecutor()
+        executor.add_node(node)
+        executor.spin()
     except KeyboardInterrupt:
         pass
     finally:

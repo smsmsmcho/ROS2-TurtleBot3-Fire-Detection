@@ -19,6 +19,58 @@ class TestCLI(Node):
         self.cancel_patrol_client = self.create_client(Trigger, '/cancel_patrol')
         self.debug_event_client = self.create_client(DebugEvent, '/debug/send_event')
         self.set_initial_pose_client = self.create_client(SetInitialPose, '/set_initial_pose')
+        self.start_docking_client = self.create_client(Trigger, '/start_docking')
+        self.start_visual_docking_client = self.create_client(Trigger, '/start_visual_docking')
+        self.reset_standby_client = self.create_client(Trigger, '/reset_to_standby')
+
+    def send_start_visual_docking(self):
+        """/start_visual_docking 서비스 호출 (Nav2 생략, 시각 도킹 단독)"""
+        req = Trigger.Request()
+        if not self.start_visual_docking_client.wait_for_service(timeout_sec=1.0):
+            print('❌ /start_visual_docking 서비스를 찾을 수 없습니다. (docking_manager 노드 실행 필요)')
+            return
+        future = self.start_visual_docking_client.call_async(req)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
+        res = future.result()
+        if res:
+            print(f'📷 [ArUco 시각 도킹 단독 응답] success={res.success}, message="{res.message}"')
+        self.toggle_mute_client = self.create_client(Trigger, '/audio/toggle_mute')
+
+    def send_reset_standby(self):
+        """/reset_to_standby 서비스 호출 (강제 STANDBY 전환)"""
+        req = Trigger.Request()
+        if not self.reset_standby_client.wait_for_service(timeout_sec=1.0):
+            print('❌ /reset_to_standby 서비스를 찾을 수 없습니다. (robot_state_manager 실행 필요)')
+            return
+        future = self.reset_standby_client.call_async(req)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
+        res = future.result()
+        if res:
+            print(f'🔄 [STANDBY 강제 초기화 응답] success={res.success}, message="{res.message}"')
+
+    def send_toggle_mute(self):
+        """/audio/toggle_mute 서비스 호출 (사운드 음소거 토글)"""
+        req = Trigger.Request()
+        if not self.toggle_mute_client.wait_for_service(timeout_sec=1.0):
+            print('❌ /audio/toggle_mute 서비스를 찾을 수 없습니다. (sound_player 노드 실행 필요)')
+            return
+        future = self.toggle_mute_client.call_async(req)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
+        res = future.result()
+        if res:
+            print(f'🔇 [사운드 음소거 토글 응답] success={res.success}, message="{res.message}"')
+
+    def send_start_docking(self):
+        """/start_docking 서비스 호출"""
+        req = Trigger.Request()
+        if not self.start_docking_client.wait_for_service(timeout_sec=1.0):
+            print('❌ /start_docking 서비스를 찾을 수 없습니다. (docking_manager 노드 실행 필요)')
+            return
+        future = self.start_docking_client.call_async(req)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
+        res = future.result()
+        if res:
+            print(f'⚓ [도킹 시작 응답] success={res.success}, message="{res.message}"')
 
     def send_initial_pose(self, x=-1.804, y=-0.293, yaw=-0.009):
         """AMCL 초기 위치 (/set_initial_pose) 퍼블리시 전송"""
@@ -104,7 +156,11 @@ MENU_OPTIONS = [
     {"key": "4", "label": "순찰 취소 (/cancel_patrol)", "action": lambda cli: cli.send_cancel()},
     {"key": "5", "label": "FSM BOOT_COMPLETED (부팅 완료)", "action": lambda cli: cli.send_debug_event('BOOT_COMPLETED')},
     {"key": "6", "label": "FSM START_PATROL (순찰 시작)", "action": lambda cli: cli.send_debug_event('START_PATROL')},
-    {"key": "7", "label": "복귀 및 도킹 요청 (return_home)", "action": lambda cli: cli.send_debug_event('BATTERY_LOW')},
+    {"key": "7", "label": "전체 도킹 시나리오 시작 (Nav2 대기점이동 + 시각도킹, /start_docking)", "action": lambda cli: cli.send_start_docking()},
+    {"key": "v", "label": "ArUco 시각 도킹 단독 시작 (Nav2/AMCL/지도 생략, /start_visual_docking)", "action": lambda cli: cli.send_start_visual_docking()},
+    {"key": "8", "label": "FSM BATTERY_LOW (배터리 부족 이벤트)", "action": lambda cli: cli.send_debug_event('BATTERY_LOW')},
+    {"key": "9", "label": "robot_state 강제 STANDBY 리셋 (/reset_to_standby)", "action": lambda cli: cli.send_reset_standby()},
+    {"key": "m", "label": "사운드 음소거(Mute) ON/OFF 토글 (/audio/toggle_mute)", "action": lambda cli: cli.send_toggle_mute()},
 ]
 
 

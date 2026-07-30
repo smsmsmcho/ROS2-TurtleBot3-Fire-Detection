@@ -22,8 +22,8 @@ def generate_launch_description():
 
     declare_use_mock_cmd = DeclareLaunchArgument(
         'use_mock',
-        default_value='true',
-        description='실제 Nav2 대신 mock_nav_server 실행 여부'
+        default_value='false',
+        description='실제 Nav2 대신 mock_nav_server 실행 여부 (기본값: false - 실제 주행)'
     )
 
     declare_travel_time_cmd = DeclareLaunchArgument(

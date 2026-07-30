@@ -4,8 +4,8 @@
 
 docking_manager:
   ros__parameters:
-    # 기본 타겟 마커 ID (기본값: 16)
-    target_marker_id: 16
+    # 기본 타겟 마커 ID
+    target_marker_id: 17
     marker_size_m: 0.10
     aruco_dictionary: "DICT_4X4_50"
 
@@ -26,6 +26,13 @@ docking_manager:
         yaw: 1.5618
         frame_id: "map"
 
+      station_18:
+        marker_id: 18
+        x: -0.651
+        y: -1.512
+        yaw: -1.427
+        frame_id: "map"
+
     # 시각 정밀 접근 기본 제어 파라미터
-    pre_dock_distance_m: 0.70
+    pre_dock_distance_m: 0.50
     final_dock_distance_m: 0.18

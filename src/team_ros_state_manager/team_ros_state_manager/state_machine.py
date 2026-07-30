@@ -109,3 +109,10 @@ class RobotStateMachine:
     @property
     def state(self) -> RobotState:
         return self.current_state
+
+    @state.setter
+    def state(self, new_state: RobotState):
+        self.current_state = new_state
+
+    def reset(self, state: RobotState = RobotState.STANDBY):
+        self.current_state = state
