@@ -5,7 +5,7 @@
 docking_manager:
   ros__parameters:
     # 기본 타겟 마커 ID
-    target_marker_id: 17
+    target_marker_id: 18
     marker_size_m: 0.10
     aruco_dictionary: "DICT_4X4_50"
 

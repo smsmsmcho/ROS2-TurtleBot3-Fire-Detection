@@ -351,7 +351,7 @@ class DockingManager(Node):
             return
 
         distance_error = obs.z_m - self.pre_dock_distance_m
-        if abs(distance_error) <= self.pre_dock_tolerance_m:
+        if abs(distance_error) <= self.pre_dock_tolerance_m or obs.z_m <= self.pre_dock_distance_m:
             self.transition_to(DockState.ALIGN_DOCK_AXIS, '1차 도킹 목표 거리 도달')
             self.publish_stop()
             return
@@ -580,7 +580,7 @@ class DockingManager(Node):
         self.declare_parameter('docked_topic', '/charging_dock/docked')
 
         self.declare_parameter('aruco_dictionary', 'DICT_4X4_50')
-        self.declare_parameter('target_marker_id', 17)
+        self.declare_parameter('target_marker_id', 18)
         self.declare_parameter('marker_size_m', 0.10)
         self.declare_parameter('flip_image', True)
 
