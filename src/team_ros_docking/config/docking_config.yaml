@@ -36,3 +36,5 @@ docking_manager:
     # 시각 정밀 접근 기본 제어 파라미터
     pre_dock_distance_m: 0.50
     final_dock_distance_m: 0.18
+    contact_push_speed_mps: 0.03
+    contact_push_time_sec: 1.20

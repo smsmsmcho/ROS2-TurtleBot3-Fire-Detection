@@ -383,6 +383,17 @@ class DockingManager(Node):
         self.publish_cmd(linear_x, angular_z)
 
     def handle_final_approach(self) -> None:
+        # 최근 관측 데이터가 존재하고, 마커와의 마지막 거리가 45cm 이내였던 경우
+        if self.latest_observation is not None and self.latest_observation.z_m <= 0.45:
+            # 근접 접근 중 마커 테두리가 카메라 화각 밖으로 잘려서 obs가 None이 되더라도
+            # 후진(RECOVERY_BACKUP)으로 빠지지 않고 벽면 15cm 안전 유격 밀착(CONTACT_PUSH)으로 직행!
+            observation_age = self._elapsed(self.last_marker_time)
+            if observation_age > 0.30:
+                self.get_logger().info('📌 근접 마커 화각 이탈 감지: 최종 벽면 15cm 유격을 유지하며 도킹 밀착 단계로 직행합니다.')
+                self.transition_to(DockState.CONTACT_PUSH, '근접 화각 이탈로 단자 밀착 직행')
+                self.publish_stop()
+                return
+
         obs = self.get_tracking_observation('최종 접근 중 마커 유실')
         if obs is None:
             return
@@ -585,7 +596,7 @@ class DockingManager(Node):
         self.declare_parameter('max_approach_speed_mps', 0.100)
         self.declare_parameter('min_approach_speed_mps', 0.040)
         self.declare_parameter('final_approach_speed_mps', 0.050)
-        self.declare_parameter('contact_push_speed_mps', 0.040)
+        self.declare_parameter('contact_push_speed_mps', 0.030)
         self.declare_parameter('max_angular_speed_rps', 0.80)
         self.declare_parameter('max_reverse_speed_mps', 0.050)
 
