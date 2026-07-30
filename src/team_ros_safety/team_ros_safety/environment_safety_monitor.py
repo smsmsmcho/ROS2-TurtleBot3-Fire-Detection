@@ -18,8 +18,8 @@ class EnvironmentSafetyMonitor(Node):
         self.declare_parameter("button_triggers_alert", True)
         self.declare_parameter("publish_normal_state", True)
         self.declare_parameter("normal_led_code", 1)
-        self.declare_parameter("warning_led_code", 3)
-        self.declare_parameter("danger_led_code", 4)
+        self.declare_parameter("warning_led_code", 5)
+        self.declare_parameter("danger_led_code", 6)
 
         self.temperature = None
         self.humidity = None
