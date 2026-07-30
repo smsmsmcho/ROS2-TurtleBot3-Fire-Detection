@@ -44,12 +44,21 @@ def generate_launch_description():
         description='Nav2 스택 자동 시작 여부'
     )
 
+    default_params_file = os.path.expanduser('~/turtlebot3_ws/src/turtlebot3/turtlebot3_navigation2/param/humble/burger.yaml')
+
+    declare_params_file_cmd = DeclareLaunchArgument(
+        'params_file',
+        default_value=default_params_file,
+        description='Nav2 커스텀 파라미터 YAML 파일의 전체 경로'
+    )
+
     # Launch Configurations
     use_sim_time = LaunchConfiguration('use_sim_time')
     use_mock = LaunchConfiguration('use_mock')
     travel_time = LaunchConfiguration('travel_time')
     map_yaml = LaunchConfiguration('map')
     autostart = LaunchConfiguration('autostart')
+    params_file = LaunchConfiguration('params_file')
 
     # 가짜 내비게이션 서버 노드 (use_mock이 true일 때 실행)
     mock_nav_server_node = Node(
@@ -78,8 +87,7 @@ def generate_launch_description():
         }]
     )
 
-    # 실제 Nav2 Bringup Launch (use_mock이 false일 때 nav2_bringup 연동)
-    # params_file 인자를 전달하지 않으면 nav2_bringup 내부 기본 공식 파라미터가 자동으로 적용됩니다.
+    # 실제 Nav2 Bringup Launch (params_file 인자를 통해 커스텀 burger.yaml 파라미터를 Nav2 스택 전체에 전달)
     nav2_stack_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource([
             PathJoinSubstitution([FindPackageShare('nav2_bringup'), 'launch', 'bringup_launch.py'])
@@ -89,10 +97,11 @@ def generate_launch_description():
             'use_sim_time': use_sim_time,
             'autostart': autostart,
             'map': map_yaml,
+            'params_file': params_file,
         }.items()
     )
 
-    log_start = LogInfo(msg=['team_ros_navigation 실행 (use_mock: ', use_mock, ', map: ', map_yaml, ')'])
+    log_start = LogInfo(msg=['team_ros_navigation 실행 (use_mock: ', use_mock, ', map: ', map_yaml, ', params_file: ', params_file, ')'])
 
     ld = LaunchDescription()
     ld.add_action(declare_use_sim_time_cmd)
@@ -100,6 +109,7 @@ def generate_launch_description():
     ld.add_action(declare_travel_time_cmd)
     ld.add_action(declare_map_yaml_cmd)
     ld.add_action(declare_autostart_cmd)
+    ld.add_action(declare_params_file_cmd)
 
     ld.add_action(log_start)
     ld.add_action(mock_nav_server_node)
