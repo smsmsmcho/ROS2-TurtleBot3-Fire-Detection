@@ -43,113 +43,12 @@ class DockingManager(Node):
         super().__init__('docking_manager')
 
         # ----------------------------------------------------------------------
-        # 1. ROS 2 Parameter 선언
+        # 1. ROS 2 Parameter 선언 및 로딩
         # ----------------------------------------------------------------------
-        self.declare_parameter('image_topic', '/camera/image_raw/compressed')
-        self.declare_parameter('camera_info_topic', '/camera/camera_info')
-        self.declare_parameter('cmd_vel_topic', '/cmd_vel')
-        self.declare_parameter('battery_topic', '/battery_state')
-        self.declare_parameter('debug_image_topic', '/charging_dock/debug_image/compressed')
-        self.declare_parameter('state_topic', '/charging_dock/state')
-        self.declare_parameter('docked_topic', '/charging_dock/docked')
-
-        self.declare_parameter('aruco_dictionary', 'DICT_4X4_50')
-        self.declare_parameter('target_marker_id', 16)
-        self.declare_parameter('marker_size_m', 0.10)
-        self.declare_parameter('flip_image', True)
-
-        self.declare_parameter('pre_dock_distance_m', 0.50)
-        self.declare_parameter('pre_dock_tolerance_m', 0.06)
-        self.declare_parameter('final_dock_distance_m', 0.18)
-        self.declare_parameter('lateral_tolerance_m', 0.035)
-        self.declare_parameter('bearing_tolerance_rad', 0.060)
-        self.declare_parameter('final_lateral_limit_m', 0.060)
-        self.declare_parameter('final_bearing_limit_rad', 0.100)
-
-        self.declare_parameter('control_rate_hz', 10.0)
-        self.declare_parameter('max_approach_speed_mps', 0.070)
-        self.declare_parameter('min_approach_speed_mps', 0.018)
-        self.declare_parameter('final_approach_speed_mps', 0.025)
-        self.declare_parameter('contact_push_speed_mps', 0.010)
-        self.declare_parameter('max_angular_speed_rps', 0.80)
-        self.declare_parameter('max_reverse_speed_mps', 0.040)
-
-        self.declare_parameter('k_z', 0.45)
-        self.declare_parameter('k_bearing', 1.80)
-        self.declare_parameter('k_lateral', 1.40)
-        self.declare_parameter('k_final_bearing', 1.20)
-        self.declare_parameter('k_final_lateral', 0.90)
-
-        self.declare_parameter('search_angular_speed_rps', 0.28)
-        self.declare_parameter('marker_lost_timeout_sec', 0.70)
-        self.declare_parameter('stale_stop_timeout_sec', 0.20)
-        self.declare_parameter('contact_push_time_sec', 1.20)
-        self.declare_parameter('charge_verify_timeout_sec', 6.0)
-        self.declare_parameter('recovery_backup_time_sec', 1.20)
-        self.declare_parameter('max_retry_count', 3)
-        self.declare_parameter('max_docking_time_sec', 90.0)
-
-        self.declare_parameter('use_battery_verify', False)
-        self.declare_parameter('charge_current_threshold_a', 0.05)
-        self.declare_parameter('battery_timeout_sec', 2.0)
-
-        self.declare_parameter('enable_debug_image', True)
-        self.declare_parameter('log_throttle_sec', 1.0)
+        self._init_parameters()
 
         # ----------------------------------------------------------------------
-        # 2. 파라미터 값 로딩 및 비전 검출기 객체 생성
-        # ----------------------------------------------------------------------
-        self.image_topic = self.get_parameter('image_topic').value
-        self.camera_info_topic = self.get_parameter('camera_info_topic').value
-        self.cmd_vel_topic = self.get_parameter('cmd_vel_topic').value
-        self.battery_topic = self.get_parameter('battery_topic').value
-        self.debug_image_topic = self.get_parameter('debug_image_topic').value
-        self.state_topic = self.get_parameter('state_topic').value
-        self.docked_topic = self.get_parameter('docked_topic').value
-
-        self.aruco_dictionary_name = self.get_parameter('aruco_dictionary').value
-        self.target_marker_id = int(self.get_parameter('target_marker_id').value)
-        self.marker_size_m = float(self.get_parameter('marker_size_m').value)
-        self.flip_image = self._get_bool_parameter('flip_image')
-
-        self.pre_dock_distance_m = float(self.get_parameter('pre_dock_distance_m').value)
-        self.pre_dock_tolerance_m = float(self.get_parameter('pre_dock_tolerance_m').value)
-        self.final_dock_distance_m = float(self.get_parameter('final_dock_distance_m').value)
-        self.lateral_tolerance_m = float(self.get_parameter('lateral_tolerance_m').value)
-        self.bearing_tolerance_rad = float(self.get_parameter('bearing_tolerance_rad').value)
-        self.final_lateral_limit_m = float(self.get_parameter('final_lateral_limit_m').value)
-        self.final_bearing_limit_rad = float(self.get_parameter('final_bearing_limit_rad').value)
-        self.control_rate_hz = float(self.get_parameter('control_rate_hz').value)
-        self.max_approach_speed_mps = float(self.get_parameter('max_approach_speed_mps').value)
-        self.min_approach_speed_mps = float(self.get_parameter('min_approach_speed_mps').value)
-        self.final_approach_speed_mps = float(self.get_parameter('final_approach_speed_mps').value)
-        self.contact_push_speed_mps = float(self.get_parameter('contact_push_speed_mps').value)
-        self.max_angular_speed_rps = float(self.get_parameter('max_angular_speed_rps').value)
-        self.max_reverse_speed_mps = float(self.get_parameter('max_reverse_speed_mps').value)
-
-        self.k_z = float(self.get_parameter('k_z').value)
-        self.k_bearing = float(self.get_parameter('k_bearing').value)
-        self.k_lateral = float(self.get_parameter('k_lateral').value)
-        self.k_final_bearing = float(self.get_parameter('k_final_bearing').value)
-        self.k_final_lateral = float(self.get_parameter('k_final_lateral').value)
-
-        self.search_angular_speed_rps = float(self.get_parameter('search_angular_speed_rps').value)
-        self.marker_lost_timeout_sec = float(self.get_parameter('marker_lost_timeout_sec').value)
-        self.stale_stop_timeout_sec = float(self.get_parameter('stale_stop_timeout_sec').value)
-        self.contact_push_time_sec = float(self.get_parameter('contact_push_time_sec').value)
-        self.charge_verify_timeout_sec = float(self.get_parameter('charge_verify_timeout_sec').value)
-        self.recovery_backup_time_sec = float(self.get_parameter('recovery_backup_time_sec').value)
-        self.max_retry_count = int(self.get_parameter('max_retry_count').value)
-        self.max_docking_time_sec = float(self.get_parameter('max_docking_time_sec').value)
-
-        self.use_battery_verify = self._get_bool_parameter('use_battery_verify')
-        self.charge_current_threshold_a = float(self.get_parameter('charge_current_threshold_a').value)
-        self.battery_timeout_sec = float(self.get_parameter('battery_timeout_sec').value)
-        self.enable_debug_image = self._get_bool_parameter('enable_debug_image')
-        self.log_throttle_sec = float(self.get_parameter('log_throttle_sec').value)
-
-        # ----------------------------------------------------------------------
-        # 3. 비전 검출 모듈 및 내부 상태 관리 변수
+        # 2. 비전 검출 모듈 및 내부 상태 관리 변수
         # ----------------------------------------------------------------------
         self.bridge = CvBridge()
         self.detector = ArucoVisualDetector(
@@ -526,6 +425,115 @@ class DockingManager(Node):
         msg = Bool()
         msg.data = docked
         self.docked_pub.publish(msg)
+
+    def _init_parameters(self) -> None:
+        """ROS 2 파라미터 선언 및 인스턴스 변수 로딩 헬퍼 함수"""
+        # (1) 토픽 설정
+        self.declare_parameter('image_topic', '/camera/image_raw/compressed')
+        self.declare_parameter('camera_info_topic', '/camera/camera_info')
+        self.declare_parameter('cmd_vel_topic', '/cmd_vel')
+        self.declare_parameter('battery_topic', '/battery_state')
+        self.declare_parameter('debug_image_topic', '/charging_dock/debug_image/compressed')
+        self.declare_parameter('state_topic', '/charging_dock/state')
+        self.declare_parameter('docked_topic', '/charging_dock/docked')
+
+        # (2) ArUco 마커 설정
+        self.declare_parameter('aruco_dictionary', 'DICT_4X4_50')
+        self.declare_parameter('target_marker_id', 16)
+        self.declare_parameter('marker_size_m', 0.10)
+        self.declare_parameter('flip_image', True)
+
+        # (3) 거리 및 허용 오차
+        self.declare_parameter('pre_dock_distance_m', 0.50)
+        self.declare_parameter('pre_dock_tolerance_m', 0.06)
+        self.declare_parameter('final_dock_distance_m', 0.18)
+        self.declare_parameter('lateral_tolerance_m', 0.035)
+        self.declare_parameter('bearing_tolerance_rad', 0.060)
+        self.declare_parameter('final_lateral_limit_m', 0.060)
+        self.declare_parameter('final_bearing_limit_rad', 0.100)
+
+        # (4) 속도 제어 파라미터
+        self.declare_parameter('control_rate_hz', 10.0)
+        self.declare_parameter('max_approach_speed_mps', 0.070)
+        self.declare_parameter('min_approach_speed_mps', 0.018)
+        self.declare_parameter('final_approach_speed_mps', 0.025)
+        self.declare_parameter('contact_push_speed_mps', 0.010)
+        self.declare_parameter('max_angular_speed_rps', 0.80)
+        self.declare_parameter('max_reverse_speed_mps', 0.040)
+
+        # (5) 비례 제어 (P-Gain) 파라미터
+        self.declare_parameter('k_z', 0.45)
+        self.declare_parameter('k_bearing', 1.80)
+        self.declare_parameter('k_lateral', 1.40)
+        self.declare_parameter('k_final_bearing', 1.20)
+        self.declare_parameter('k_final_lateral', 0.90)
+
+        # (6) 탐색/재시도/타임아웃 파라미터
+        self.declare_parameter('search_angular_speed_rps', 0.28)
+        self.declare_parameter('marker_lost_timeout_sec', 0.70)
+        self.declare_parameter('stale_stop_timeout_sec', 0.20)
+        self.declare_parameter('contact_push_time_sec', 1.20)
+        self.declare_parameter('charge_verify_timeout_sec', 6.0)
+        self.declare_parameter('recovery_backup_time_sec', 1.20)
+        self.declare_parameter('max_retry_count', 3)
+        self.declare_parameter('max_docking_time_sec', 90.0)
+
+        # (7) 배터리 검증 및 디버그
+        self.declare_parameter('use_battery_verify', False)
+        self.declare_parameter('charge_current_threshold_a', 0.05)
+        self.declare_parameter('battery_timeout_sec', 2.0)
+        self.declare_parameter('enable_debug_image', True)
+        self.declare_parameter('log_throttle_sec', 1.0)
+
+        # 파라미터 값 할당
+        self.image_topic = self.get_parameter('image_topic').value
+        self.camera_info_topic = self.get_parameter('camera_info_topic').value
+        self.cmd_vel_topic = self.get_parameter('cmd_vel_topic').value
+        self.battery_topic = self.get_parameter('battery_topic').value
+        self.debug_image_topic = self.get_parameter('debug_image_topic').value
+        self.state_topic = self.get_parameter('state_topic').value
+        self.docked_topic = self.get_parameter('docked_topic').value
+
+        self.aruco_dictionary_name = self.get_parameter('aruco_dictionary').value
+        self.target_marker_id = int(self.get_parameter('target_marker_id').value)
+        self.marker_size_m = float(self.get_parameter('marker_size_m').value)
+        self.flip_image = self._get_bool_parameter('flip_image')
+
+        self.pre_dock_distance_m = float(self.get_parameter('pre_dock_distance_m').value)
+        self.pre_dock_tolerance_m = float(self.get_parameter('pre_dock_tolerance_m').value)
+        self.final_dock_distance_m = float(self.get_parameter('final_dock_distance_m').value)
+        self.lateral_tolerance_m = float(self.get_parameter('lateral_tolerance_m').value)
+        self.bearing_tolerance_rad = float(self.get_parameter('bearing_tolerance_rad').value)
+        self.final_lateral_limit_m = float(self.get_parameter('final_lateral_limit_m').value)
+        self.final_bearing_limit_rad = float(self.get_parameter('final_bearing_limit_rad').value)
+        self.control_rate_hz = float(self.get_parameter('control_rate_hz').value)
+        self.max_approach_speed_mps = float(self.get_parameter('max_approach_speed_mps').value)
+        self.min_approach_speed_mps = float(self.get_parameter('min_approach_speed_mps').value)
+        self.final_approach_speed_mps = float(self.get_parameter('final_approach_speed_mps').value)
+        self.contact_push_speed_mps = float(self.get_parameter('contact_push_speed_mps').value)
+        self.max_angular_speed_rps = float(self.get_parameter('max_angular_speed_rps').value)
+        self.max_reverse_speed_mps = float(self.get_parameter('max_reverse_speed_mps').value)
+
+        self.k_z = float(self.get_parameter('k_z').value)
+        self.k_bearing = float(self.get_parameter('k_bearing').value)
+        self.k_lateral = float(self.get_parameter('k_lateral').value)
+        self.k_final_bearing = float(self.get_parameter('k_final_bearing').value)
+        self.k_final_lateral = float(self.get_parameter('k_final_lateral').value)
+
+        self.search_angular_speed_rps = float(self.get_parameter('search_angular_speed_rps').value)
+        self.marker_lost_timeout_sec = float(self.get_parameter('marker_lost_timeout_sec').value)
+        self.stale_stop_timeout_sec = float(self.get_parameter('stale_stop_timeout_sec').value)
+        self.contact_push_time_sec = float(self.get_parameter('contact_push_time_sec').value)
+        self.charge_verify_timeout_sec = float(self.get_parameter('charge_verify_timeout_sec').value)
+        self.recovery_backup_time_sec = float(self.get_parameter('recovery_backup_time_sec').value)
+        self.max_retry_count = int(self.get_parameter('max_retry_count').value)
+        self.max_docking_time_sec = float(self.get_parameter('max_docking_time_sec').value)
+
+        self.use_battery_verify = self._get_bool_parameter('use_battery_verify')
+        self.charge_current_threshold_a = float(self.get_parameter('charge_current_threshold_a').value)
+        self.battery_timeout_sec = float(self.get_parameter('battery_timeout_sec').value)
+        self.enable_debug_image = self._get_bool_parameter('enable_debug_image')
+        self.log_throttle_sec = float(self.get_parameter('log_throttle_sec').value)
 
     def _get_bool_parameter(self, name: str) -> bool:
         value = self.get_parameter(name).value
