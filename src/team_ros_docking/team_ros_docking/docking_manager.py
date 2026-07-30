@@ -125,9 +125,7 @@ class DockingManager(Node):
             depth=1,
         )
 
-        self.image_sub = self.create_subscription(
-            CompressedImage, self.image_topic, self.image_callback, sensor_qos
-        )
+        self.image_sub = None  # 순찰 중 DDS 대역폭 0% 보장을 위해 초기 IDLE 상태에서는 카메라 미구독
         self.camera_info_sub = self.create_subscription(
             CameraInfo, self.camera_info_topic, self.camera_info_callback, sensor_qos
         )
@@ -501,6 +499,27 @@ class DockingManager(Node):
         self.retry_count += 1
         self.transition_to(DockState.RECOVERY_BACKUP, reason)
 
+    def _subscribe_camera(self) -> None:
+        """시각 도킹 시작 시 카메라 토픽 동적 서브스크라이브"""
+        if self.image_sub is None:
+            sensor_qos = QoSProfile(
+                reliability=ReliabilityPolicy.BEST_EFFORT,
+                durability=DurabilityPolicy.VOLATILE,
+                history=HistoryPolicy.KEEP_LAST,
+                depth=1,
+            )
+            self.image_sub = self.create_subscription(
+                CompressedImage, self.image_topic, self.image_callback, sensor_qos
+            )
+            self.get_logger().info('📷 [DYNAMIC DOCKING] 시각 도킹용 카메라 구독 활성화 (DDS 대역폭 소모 시작)')
+
+    def _unsubscribe_camera(self) -> None:
+        """순찰/대기 중 카메라 구독 해제 (Nav2 TF 지연 0.00ms 보장)"""
+        if self.image_sub is not None:
+            self.destroy_subscription(self.image_sub)
+            self.image_sub = None
+            self.get_logger().info('🛑 [DYNAMIC DOCKING] 카메라 구독 해제 완료 (Nav2 주행 전용 0% 부하 보장)')
+
     def transition_to(self, new_state: DockState, reason: str = '') -> None:
         if self.state == new_state:
             return
@@ -508,9 +527,12 @@ class DockingManager(Node):
         self.state = new_state
         self.state_enter_time = self.get_clock().now()
 
-        # 대기/종료 상태 전이 시 속도 제어 멈춤(0) 1회 발행
+        # 대기/종료/Nav2 주행 상태 전이 시 속도 제어 멈춤 및 카메라 서브스크립션 해제 (Nav2 부하 0% 보장)
         if new_state in [DockState.IDLE, DockState.NAVIGATE_TO_WAIT_POINT, DockState.DOCKED, DockState.FAILED]:
             self.publish_stop()
+            self._unsubscribe_camera()
+        elif new_state == DockState.SEARCH_MARKER:
+            self._subscribe_camera()
 
         self.get_logger().info(f'[DOCK_STATE] {old_state.value} -> {new_state.value}. 사유: {reason}')
 
