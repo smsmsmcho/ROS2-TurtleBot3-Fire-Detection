@@ -81,6 +81,7 @@ class DockingManager(Node):
             align_angular_clamp_rps=self.align_angular_clamp_rps,
             align_bearing_threshold_rad=self.align_bearing_threshold_rad,
             align_forward_speed_mps=self.align_forward_speed_mps,
+            yaw_control_min_area=self.yaw_control_min_area,
         )
 
         # ----------------------------------------------------------------------
@@ -634,6 +635,7 @@ class DockingManager(Node):
         self.declare_parameter('align_angular_clamp_rps', 0.08)
         self.declare_parameter('align_bearing_threshold_rad', 0.12)
         self.declare_parameter('align_forward_speed_mps', 0.012)
+        self.declare_parameter('yaw_control_min_area', 1500.0)
 
         self.declare_parameter('min_active_angular_speed_rps', 0.05)
         self.declare_parameter('search_angular_speed_rps', 0.35)
@@ -702,6 +704,7 @@ class DockingManager(Node):
         self.align_angular_clamp_rps = float(self.get_parameter('align_angular_clamp_rps').value)
         self.align_bearing_threshold_rad = float(self.get_parameter('align_bearing_threshold_rad').value)
         self.align_forward_speed_mps = float(self.get_parameter('align_forward_speed_mps').value)
+        self.yaw_control_min_area = float(self.get_parameter('yaw_control_min_area').value)
 
         self.min_active_angular_speed_rps = float(self.get_parameter('min_active_angular_speed_rps').value)
 
@@ -709,69 +712,4 @@ class DockingManager(Node):
         self.marker_lost_timeout_sec = float(self.get_parameter('marker_lost_timeout_sec').value)
         self.stale_stop_timeout_sec = float(self.get_parameter('stale_stop_timeout_sec').value)
         self.contact_push_time_sec = float(self.get_parameter('contact_push_time_sec').value)
-        self.charge_verify_timeout_sec = float(self.get_parameter('charge_verify_timeout_sec').value)
-        self.recovery_backup_time_sec = float(self.get_parameter('recovery_backup_time_sec').value)
-        self.max_retry_count = int(self.get_parameter('max_retry_count').value)
-        self.max_docking_time_sec = float(self.get_parameter('max_docking_time_sec').value)
-
-        self.use_battery_verify = self._get_bool_parameter('use_battery_verify')
-        self.charge_current_threshold_a = float(self.get_parameter('charge_current_threshold_a').value)
-        self.battery_timeout_sec = float(self.get_parameter('battery_timeout_sec').value)
-        self.enable_debug_image = self._get_bool_parameter('enable_debug_image')
-        self.log_throttle_sec = float(self.get_parameter('log_throttle_sec').value)
-
-    def _get_bool_parameter(self, name: str) -> bool:
-        value = self.get_parameter(name).value
-        if isinstance(value, bool):
-            return value
-        if isinstance(value, str):
-            return value.lower() in ['true', '1', 'yes', 'on']
-        return bool(value)
-
-    @staticmethod
-    def _parse_camera_matrix(k_list) -> np.ndarray:
-        return np.array(k_list, dtype=np.float64).reshape(3, 3)
-
-    @staticmethod
-    def _parse_dist_coeffs(d_list) -> np.ndarray:
-        return np.array(d_list, dtype=np.float64)
-
-    def _elapsed(self, start_time) -> float:
-        return (self.get_clock().now() - start_time).nanoseconds * 1e-9
-
-    def _throttled_info(self, msg: str) -> None:
-        if self._elapsed(self.last_log_time) >= self.log_throttle_sec:
-            self.get_logger().info(msg)
-            self.last_log_time = self.get_clock().now()
-
-    def destroy_node(self):
-        for _ in range(5):
-            self.publish_stop()
-        return super().destroy_node()
-
-
-# ==============================================================================
-# main 실행 함수
-# ==============================================================================
-from rclpy.executors import MultiThreadedExecutor
-
-
-def main(args=None) -> None:
-    rclpy.init(args=args)
-    node = None
-    try:
-        node = DockingManager()
-        executor = MultiThreadedExecutor()
-        executor.add_node(node)
-        executor.spin()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        if node is not None:
-            node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
-
-
-if __name__ == '__main__':
-    main()
+        self

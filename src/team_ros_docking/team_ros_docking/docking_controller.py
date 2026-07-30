@@ -34,6 +34,7 @@ class DockingController:
         align_angular_clamp_rps: float = 0.08,
         align_bearing_threshold_rad: float = 0.12,
         align_forward_speed_mps: float = 0.012,
+        yaw_control_min_area: float = 1500.0,
     ) -> None:
         self.k_z = k_z
         self.k_bearing = k_bearing
@@ -55,6 +56,7 @@ class DockingController:
         self.align_angular_clamp_rps = align_angular_clamp_rps
         self.align_bearing_threshold_rad = align_bearing_threshold_rad
         self.align_forward_speed_mps = align_forward_speed_mps
+        self.yaw_control_min_area = yaw_control_min_area
 
     def compute_search_cmd(self, elapsed_sec: float, last_angular_z: float) -> Tuple[float, float]:
         """SEARCH_MARKER: 360도 연속 파노라마 스캔 회전 속도 연산"""
@@ -78,8 +80,22 @@ class DockingController:
 
         linear_x = self.clamp(linear_x, -self.max_reverse_speed_mps, self.max_approach_speed_mps)
 
-        # 마커를 카메라 프레임 중앙에 안정적으로 고정하고 0.50m 대기점까지 직진 접근
-        angular_z = -self.k_bearing * obs.bearing_rad
+        # [개선] 마커의 화면상 면적(area)에 따라 제어 방식을 동적으로 변경합니다.
+        # 마커가 멀리 있어 작게 보일 때 (area < yaw_control_min_area)는 yaw 추정치가 불안정하므로,
+        # 횡방향 오차(x_m)와 방위각(bearing)만으로 조향하여 안정성을 확보합니다.
+        # 마커가 충분히 가까워지면(area >= yaw_control_min_area) yaw 추정치가 안정되므로,
+        # 마커 법선 각도(marker_normal_yaw_rad)까지 제어에 사용하여 정밀한 커브 정렬을 수행합니다.
+        if obs.area >= self.yaw_control_min_area:
+            # 마커가 가까워 yaw 추정치가 신뢰할만할 때: 3개 오차 모두 사용
+            angular_z = (
+                -self.k_bearing * obs.bearing_rad
+                -self.k_lateral * obs.x_m
+                -self.k_normal_yaw * obs.marker_normal_yaw_rad
+            )
+        else:
+            # 마커가 멀어 yaw 추정치가 불안정할 때: yaw 항을 제외하고 제어
+            angular_z = -self.k_bearing * obs.bearing_rad - self.k_lateral * obs.x_m
+
         angular_z = self.clamp(angular_z, -self.approach_angular_clamp_rps, self.approach_angular_clamp_rps)
 
         return linear_x, angular_z
