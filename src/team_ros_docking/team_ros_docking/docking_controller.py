@@ -22,6 +22,7 @@ class DockingController:
         k_lateral: float = 1.40,
         k_final_bearing: float = 1.20,
         k_final_lateral: float = 0.90,
+        k_normal_yaw: float = 0.60,
         max_approach_speed_mps: float = 0.100,
         min_approach_speed_mps: float = 0.040,
         final_approach_speed_mps: float = 0.050,
@@ -39,6 +40,7 @@ class DockingController:
         self.k_lateral = k_lateral
         self.k_final_bearing = k_final_bearing
         self.k_final_lateral = k_final_lateral
+        self.k_normal_yaw = k_normal_yaw
 
         self.max_approach_speed_mps = max_approach_speed_mps
         self.min_approach_speed_mps = min_approach_speed_mps
@@ -67,7 +69,7 @@ class DockingController:
         obs: ArucoObservation,
         pre_dock_distance_m: float,
     ) -> Tuple[float, float]:
-        """APPROACH_PRE_DOCK: 1차 접근 선속도 및 각속도 연산"""
+        """APPROACH_PRE_DOCK: 1차 접근 선속도 및 조향각속도 연산 (마커 카메라 중앙 유지 접근)"""
         distance_error = obs.z_m - pre_dock_distance_m
         linear_x = self.k_z * distance_error
 
@@ -75,19 +77,30 @@ class DockingController:
             linear_x = max(self.min_approach_speed_mps, linear_x)
 
         linear_x = self.clamp(linear_x, -self.max_reverse_speed_mps, self.max_approach_speed_mps)
-        angular_z = self.compute_approach_angular(obs.bearing_rad)
+
+        # 마커를 카메라 프레임 중앙에 안정적으로 고정하고 0.50m 대기점까지 직진 접근
+        angular_z = -self.k_bearing * obs.bearing_rad
+        angular_z = self.clamp(angular_z, -self.approach_angular_clamp_rps, self.approach_angular_clamp_rps)
 
         return linear_x, angular_z
 
     def compute_align_cmd(self, obs: ArucoObservation) -> Tuple[float, float]:
-        """ALIGN_DOCK_AXIS: 축 정렬을 위한 선속도 및 조향각속도 연산"""
-        angular_z = self.compute_approach_angular(obs.bearing_rad)
-        # 축 정렬 시에는 매우 부드럽게 회전하도록 각속도를 낮게 제한합니다.
+        """ALIGN_DOCK_AXIS: 0.50m 대기점 도달 후 마커 벽면 수직(90도 직각) 정밀 정렬 연산"""
+        # 방위각 + 횡오차 + 벽면 수직 법선 각도를 정밀 조합하여 최종 수직 직각 정렬 완수
+        angular_z = (
+            -self.k_bearing * obs.bearing_rad
+            -self.k_lateral * obs.x_m
+            -self.k_normal_yaw * obs.marker_normal_yaw_rad
+        )
         angular_z = self.clamp(angular_z, -self.align_angular_clamp_rps, self.align_angular_clamp_rps)
 
-        # 방위각 오차가 클 경우 제자리 회전 우선, 오차가 적으면 전진(0.04 m/s)
-        if abs(obs.bearing_rad) > self.align_bearing_threshold_rad:
-            linear_x = 0.0
+        # 수직 직각 오차가 남아있는 경우 0.012 m/s 서행 정렬
+        if (
+            abs(obs.x_m) > 0.04
+            or abs(obs.bearing_rad) > self.align_bearing_threshold_rad
+            or abs(obs.marker_normal_yaw_rad) > 0.10
+        ):
+            linear_x = 0.012
         else:
             linear_x = self.align_forward_speed_mps
 

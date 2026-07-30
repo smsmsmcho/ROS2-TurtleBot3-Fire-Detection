@@ -69,6 +69,7 @@ class DockingManager(Node):
             k_lateral=self.k_lateral,
             k_final_bearing=self.k_final_bearing,
             k_final_lateral=self.k_final_lateral,
+            k_normal_yaw=self.k_normal_yaw,
             max_approach_speed_mps=self.max_approach_speed_mps,
             min_approach_speed_mps=self.min_approach_speed_mps,
             final_approach_speed_mps=self.final_approach_speed_mps,
@@ -261,6 +262,10 @@ class DockingManager(Node):
             self.get_logger().warn(f'cv_bridge 이미지 변환 실패: {exc}')
             return
 
+        # [이미지 수신 입구 사전 보정] 비전 검출 모듈 진입 전 무조건 정방향 이미지로 선행 처리
+        if self.flip_image:
+            frame = cv2.flip(frame, -1)
+
         observation, corners, selected_index = self.detector.process_frame(frame)
 
         if observation is not None:
@@ -364,8 +369,9 @@ class DockingManager(Node):
             return
 
         aligned = (
-            abs(obs.x_m) <= self.final_lateral_limit_m
-            and abs(obs.bearing_rad) <= self.final_bearing_limit_rad
+            abs(obs.x_m) <= self.lateral_tolerance_m
+            and abs(obs.bearing_rad) <= self.bearing_tolerance_rad
+            and abs(obs.marker_normal_yaw_rad) <= 0.08
         )
 
         if aligned:
@@ -588,6 +594,7 @@ class DockingManager(Node):
         self.declare_parameter('k_lateral', 1.40)
         self.declare_parameter('k_final_bearing', 1.20)
         self.declare_parameter('k_final_lateral', 0.90)
+        self.declare_parameter('k_normal_yaw', 0.60)
 
         # 정렬 단계 미세 조정을 위한 파라미터 (안정적인 제어를 위해 기본값을 낮게 설정)
         self.declare_parameter('approach_angular_clamp_rps', 0.20)
@@ -595,10 +602,7 @@ class DockingManager(Node):
         self.declare_parameter('align_bearing_threshold_rad', 0.12)
         self.declare_parameter('align_forward_speed_mps', 0.012)
 
-        self.declare_parameter(
-            'min_active_angular_speed_rps', 0.05,
-            description='모터 데드밴드 극복을 위한 최소 유효 회전 속도 (rad/s)'
-        )
+        self.declare_parameter('min_active_angular_speed_rps', 0.05)
         self.declare_parameter('search_angular_speed_rps', 0.35)
         self.declare_parameter('marker_lost_timeout_sec', 0.70)
         self.declare_parameter('stale_stop_timeout_sec', 0.20)
@@ -659,6 +663,7 @@ class DockingManager(Node):
         self.k_lateral = float(self.get_parameter('k_lateral').value)
         self.k_final_bearing = float(self.get_parameter('k_final_bearing').value)
         self.k_final_lateral = float(self.get_parameter('k_final_lateral').value)
+        self.k_normal_yaw = float(self.get_parameter('k_normal_yaw').value)
 
         self.approach_angular_clamp_rps = float(self.get_parameter('approach_angular_clamp_rps').value)
         self.align_angular_clamp_rps = float(self.get_parameter('align_angular_clamp_rps').value)

@@ -73,13 +73,10 @@ class ArucoVisualDetector:
         frame: np.ndarray,
     ) -> Tuple[Optional[ArucoObservation], Optional[np.ndarray], Optional[int]]:
         """
-        OpenCV 이미지를 입력받아 마커를 검출하고 관측 정보를 반환
+        입력받은 정방향 OpenCV 이미지를 기반으로 마커를 검출하고 관측 정보를 반환
         Returns:
             (observation, corners, selected_index)
         """
-        if self.flip_image:
-            frame = cv2.flip(frame, -1)
-
         image_height, image_width = frame.shape[:2]
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
@@ -118,8 +115,6 @@ class ArucoVisualDetector:
     ) -> np.ndarray:
         """디버그 시각화 레이어 렌더링"""
         debug = frame.copy()
-        if self.flip_image:
-            debug = cv2.flip(debug, -1)
 
         h, w = debug.shape[:2]
         cv2.line(debug, (w // 2, 0), (w // 2, h), (255, 255, 255), 1)
