@@ -1,4 +1,3 @@
-
 import rclpy
 from rclpy.node import Node
 from .states import RobotState
@@ -6,13 +5,15 @@ from .state_machine import RobotStateMachine
 from .events import Event
 from .state_priority import STATE_PRIORITY
 
+from std_srvs.srv import Trigger
 from team_ros_interfaces.srv import (
     StartPatrol, DebugEvent
 )
 from team_ros_interfaces.msg import PatrolStatus
-from std_msgs.msg import String
+from std_msgs.msg import String, Bool
 
 from rclpy.qos import QoSProfile, DurabilityPolicy
+
 """
 robot_state_manager/
 ├── robot_state_manager.py      # ROS2 Node (오케스트레이터)
@@ -20,32 +21,6 @@ robot_state_manager/
 ├── transition_table.py         # 상태 전이 정의
 ├── states.py                   # RobotState
 └── events.py                   # Event
-
-                    Topic(Event)
-
-battery_monitor
-anomaly_monitor
-patrol_manager
-admin_request_manager
-system_monitor
-        │
-        ▼
-+--------------------------------+
-|     robot_state_manager         |
-|--------------------------------|
-| RobotStateMachine              |
-| TransitionTable                |
-| StatePriority                  |
-| Subscribers                    |
-| Service / Action Clients        |
-+--------------------------------+
-        │
-        ├──────── Service ───────► patrol_manager
-        ├──────── Service ───────► audio_led_manager
-        ├──────── Service ───────► evidence_recorder
-        ├──────── Service ───────► report_generator
-        ├──────── Service ───────► remote_control_bridge
-        └──────── Action ─────────► navigation_manager
 """
 
 class RobotStateManager(Node):
@@ -60,6 +35,8 @@ class RobotStateManager(Node):
 
         # FSM
         self.fsm = RobotStateMachine()
+
+        self.current_event = None
 
         self._set_clients()
         self._set_publisher()
@@ -76,60 +53,66 @@ class RobotStateManager(Node):
             self.get_logger().info("시스템 초기화 완료: STARTUP -> STANDBY 전환")
             self._dispatch_event(Event.BOOT_COMPLETED)
 
-
     def _set_clients(self):
-
-        """
-        /start_patrol	순찰 시작
-        /stop_patrol	순찰 중지
-        /start_greeting	인사와 안내 실행
-        /save_evidence	사진 또는 영상 저장
-        /request_admin_decision	관리자 판단 요청
-        /set_robot_state	로봇 상태 변경 요청
-        /cancel_current_task	현재 임무 취소
-        /return_home	홈 위치 복귀
-        /clear_emergency	비상정지 상태 복구
-        /generate_report	순찰 또는 임무 보고서 생성
-        """
         self.start_patrol_client = self.create_client(StartPatrol, "/start_patrol")
-
-
-        # self.remote_control_client = ...
-
-        # self.record_client = ...
-
-        # self.audio_client = ...
-
-        # self.return_home_client = ...
-
+        self.cancel_patrol_client = self.create_client(Trigger, "/cancel_patrol")
+        self.start_docking_client = self.create_client(Trigger, "/start_docking")
+        self.cancel_docking_client = self.create_client(Trigger, "/cancel_docking")
 
     def _set_publisher(self):
+        qos = QoSProfile(depth=1)
+        qos.durability = DurabilityPolicy.TRANSIENT_LOCAL
 
-            qos = QoSProfile(depth=1)
-            qos.durability = DurabilityPolicy.TRANSIENT_LOCAL
-
-            self.state_pub = self.create_publisher(
-                String,
-                "/mission/state",
-                qos
-            )
+        self.state_pub = self.create_publisher(
+            String,
+            "/mission/state",
+            qos
+        )
 
     def _set_subcriptions(self):
-
-        # test
+        # debug & reset service
         self.create_service(
             DebugEvent,
             "/debug/send_event",
             self._on_debug_event,
         )
 
-        # patrol_manager의 진행 상태 수신
+        self.create_service(
+            Trigger,
+            "/reset_to_standby",
+            self._on_reset_to_standby,
+        )
+
+        # patrol_manager 진행 상태 수신
         self.create_subscription(
             PatrolStatus,
             "/patrol_status",
             self._on_patrol_status,
             10,
         )
+
+        # docking_manager 도킹 완료 상태 수신
+        self.create_subscription(
+            Bool,
+            "/charging_dock/docked",
+            self._on_docked_status,
+            10,
+        )
+
+    def _on_reset_to_standby(self, request, response):
+        self.get_logger().warn("⚠️ [FORCE RESET] 로봇 상태를 STANDBY로 강제 초기화합니다.")
+        self._cancel_current_task()
+        self.fsm.reset(RobotState.STANDBY)
+        self.current_event = None
+        self._publish_state()
+        response.success = True
+        response.message = "로봇 상태가 STANDBY로 강제 초기화되었습니다."
+        return response
+
+    def _on_docked_status(self, msg: Bool):
+        if self.fsm.state == RobotState.RETURN_HOME and msg.data:
+            self.get_logger().info("도킹 완료 메시지 수신: FSM HOME_ARRIVED 전이 진행")
+            self._dispatch_event(Event.HOME_ARRIVED)
 
     def _on_patrol_status(self, msg: PatrolStatus):
         if self.fsm.state == RobotState.PATROL:
@@ -146,85 +129,32 @@ class RobotStateManager(Node):
                 self.get_logger().info("순찰 취소 이벤트 수신: FSM 상태를 STANDBY로 복구")
                 self._dispatch_event(Event.CANCEL_PATROL)
 
-        # self.create_subscription(
-        #     BatteryEvent,
-        #     "/battery/event",
-        #     self.on_battery_event,
-        #     10,
-        # )
-
-        # self.create_subscription(
-        #     AnomalyEvent,
-        #     "/anomaly/event",
-        #     self.on_anomaly_event,
-        #     10,
-        # )
-
-        # self.create_subscription(
-        #     AdminEvent,
-        #     "/admin/event",
-        #     self.on_admin_event,
-        #     10,
-        # )
-
-
     def _on_debug_event(self, request, response):
-
-        event = Event[request.event_name]
-
-        self._dispatch_event(event)
-
-        response.success = True
-        response.message = "OK"
-
+        try:
+            event = Event[request.event_name]
+            self._receive_event(event)
+            response.success = True
+            response.message = f"FSM Event {event.name} dispatched"
+        except Exception as e:
+            response.success = False
+            response.message = str(e)
         return response
 
     def on_anomaly_event(self, msg):
-
         self._receive_event(Event.ANOMALY_DETECTED)
 
-
     def on_patrol_event(self, msg):
-
         self._receive_event(msg.event)
 
-
     def on_battery_event(self, msg):
-
         if msg.low:
             self._receive_event(Event.BATTERY_LOW)
 
-
     def _receive_event(self, event: Event):
-
-        # 현재 처리 중인 이벤트가 없으면 바로 처리
-        if self.current_event is None:
-            self.current_event = event
-            self._dispatch_event(event)
-            return
-
-        # 더 높은 우선순위 이벤트인가?
-        if STATE_PRIORITY[event] < STATE_PRIORITY[self.current_event]:
-
-            self.get_logger().warn(
-                f"Interrupt {self.current_event.name} -> {event.name}"
-            )
-
-            self._cancel_current_task()
-
-            self.current_event = event
-
-            self._dispatch_event(event)
-
-        else:
-            self.get_logger().info(
-                f"Ignore {event.name}"
-            )
+        self._dispatch_event(event)
 
     def _dispatch_event(self, event: Event):
-
         self.get_logger().info(f"[EVENT] {event.name}")
-        # 다음 상태 조회
         next_state = self.fsm.get_next_state(event)
 
         if next_state is None:
@@ -233,49 +163,29 @@ class RobotStateManager(Node):
             )
             return
 
-        # 상태 전이
         previous, current = self.fsm.dispatch(event)
-
         self.get_logger().info(f"[STATE] {previous.name} -> {current.name}")
-
         self._publish_state()
-
         self.on_enter_state(current)
 
     def _publish_state(self):
-
         msg = String()
         msg.data = self.fsm.state.name
-
         self.state_pub.publish(msg)
 
-
     def on_enter_state(self, state):
-
-        self.get_logger().info(
-            f"[ENTER] {state.name}"
-        )
+        self.get_logger().info(f"[ENTER] {state.name}")
 
         match state:
             case RobotState.PATROL:
                 self.call_start_patrol()
 
-            # case RobotState.RETURN_HOME:
-            #     self.call_return_home()
-
-            # case RobotState.REMOTE_CONTROL:
-            #     self.call_enable_remote()
-
-            # case RobotState.ANOMALY_CHECK:
-            #     self.call_start_record()
-
-            # case RobotState.CHARGING:
-            #     self.call_charging_effect()
+            case RobotState.RETURN_HOME:
+                self._cancel_current_task()
+                self.call_start_docking()
 
     def call_start_patrol(self):
-
         self.get_logger().info("Calling /start_patrol service...")
-
         if not self.start_patrol_client.wait_for_service(timeout_sec=1.0):
             self.get_logger().warn("/start_patrol not available")
             return
@@ -286,43 +196,45 @@ class RobotStateManager(Node):
         self.get_logger().info(f"Calling /start_patrol (route_id: {req.route_id})...")
 
         future = self.start_patrol_client.call_async(req)
-
         future.add_done_callback(self._start_patrol_response)
 
     def _start_patrol_response(self, future):
-
         try:
             response = future.result()
-
             self.get_logger().info(f"/start_patrol response = {response.success}")
-
         except Exception as e:
             self.get_logger().error(str(e))
 
-    # def call_enable_remote(self):
+    def call_start_docking(self):
+        self.get_logger().info("Calling /start_docking service...")
+        if not self.start_docking_client.wait_for_service(timeout_sec=1.0):
+            self.get_logger().warn("/start_docking not available")
+            return
 
-    #     req = EnableRemote.Request()
+        req = Trigger.Request()
+        future = self.start_docking_client.call_async(req)
+        future.add_done_callback(self._start_docking_response)
 
-    #     self.remote_control_client.call_async(req)
-
-
-    # def call_start_record(self):
-
-    #     req = StartEvidenceRecord.Request()
-
-    #     self.record_client.call_async(req)
-
+    def _start_docking_response(self, future):
+        try:
+            response = future.result()
+            self.get_logger().info(f"/start_docking response = {response.success}, {response.message}")
+        except Exception as e:
+            self.get_logger().error(str(e))
 
     def _cancel_current_task(self):
-        pass
-
+        self.get_logger().info("Calling cancellation services to stop active tasks...")
+        if self.cancel_patrol_client.wait_for_service(timeout_sec=0.5):
+            req = Trigger.Request()
+            self.cancel_patrol_client.call_async(req)
+        if self.cancel_docking_client.wait_for_service(timeout_sec=0.5):
+            req = Trigger.Request()
+            self.cancel_docking_client.call_async(req)
 
 
 def main(args=None):
     rclpy.init(args=args)
-
     node = RobotStateManager()
-
     try:
         rclpy.spin(node)
     except KeyboardInterrupt:
@@ -333,5 +245,3 @@ def main(args=None):
 
 if __name__ == "__main__":
     main()
-
-

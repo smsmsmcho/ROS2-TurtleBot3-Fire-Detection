@@ -10,7 +10,7 @@ from launch_ros.substitutions import FindPackageShare
 def generate_launch_description():
     """team_ros_bringup 전체 시스템 통합 Launch 생성 함수"""
     pkg_team_ros_navigation = get_package_share_directory('team_ros_navigation')
-    default_map_file = os.path.join(pkg_team_ros_navigation, 'config', 'ros_project_map.yaml')
+    default_map_file = os.path.join(pkg_team_ros_navigation, 'config', 'mod_project_map.yaml')
 
     # 실행 인자(Launch Arguments) 선언
     declare_use_sim_time_cmd = DeclareLaunchArgument(
@@ -21,8 +21,8 @@ def generate_launch_description():
 
     declare_use_mock_cmd = DeclareLaunchArgument(
         'use_mock',
-        default_value='true',
-        description='모의(Mock) 네비게이션 서버 사용 여부 (실제 Nav2 대신 mock_nav_server 실행)'
+        default_value='false',
+        description='모의(Mock) 네비게이션 서버 사용 여부 (실제 주행시 false)'
     )
 
     declare_travel_time_cmd = DeclareLaunchArgument(
@@ -138,6 +138,16 @@ def generate_launch_description():
         }.items()
     )
 
+    # 5. Docking 패키지 Launch 포함
+    docking_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource([
+            PathJoinSubstitution([FindPackageShare('team_ros_docking'), 'launch', 'docking.launch.py'])
+        ]),
+        launch_arguments={
+            'use_sim_time': use_sim_time,
+        }.items()
+    )
+
     # 실행 시작 로그 출력
     log_start = LogInfo(
         msg=[
@@ -168,5 +178,6 @@ def generate_launch_description():
     ld.add_action(patrol_launch)
     ld.add_action(hmi_launch)
     ld.add_action(safety_launch)
+    ld.add_action(docking_launch)
 
     return ld

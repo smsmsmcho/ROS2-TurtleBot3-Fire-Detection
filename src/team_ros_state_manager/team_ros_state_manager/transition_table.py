@@ -58,6 +58,10 @@ TRANSITIONS = {
     ): RobotState.RETURN_HOME,
     (
         RobotState.STANDBY,
+        Event.ADMIN_RETURN_HOME,
+    ): RobotState.RETURN_HOME,
+    (
+        RobotState.STANDBY,
         Event.SYSTEM_ERROR,
     ): RobotState.ERROR,
     # ==========================================================
@@ -103,6 +107,10 @@ TRANSITIONS = {
     (
         RobotState.PATROL,
         Event.BATTERY_LOW,
+    ): RobotState.RETURN_HOME,
+    (
+        RobotState.PATROL,
+        Event.ADMIN_RETURN_HOME,
     ): RobotState.RETURN_HOME,
     (
         RobotState.PATROL,
