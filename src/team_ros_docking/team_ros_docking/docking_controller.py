@@ -22,7 +22,7 @@ class DockingController:
         k_lateral: float = 1.40,
         k_final_bearing: float = 1.20,
         k_final_lateral: float = 0.90,
-        k_normal_yaw: float = 0.60,
+        k_normal_yaw: float = 0.20,
         max_approach_speed_mps: float = 0.100,
         min_approach_speed_mps: float = 0.040,
         final_approach_speed_mps: float = 0.050,
@@ -34,7 +34,7 @@ class DockingController:
         align_angular_clamp_rps: float = 0.08,
         align_bearing_threshold_rad: float = 0.12,
         align_forward_speed_mps: float = 0.012,
-        yaw_control_min_area: float = 1500.0,
+        yaw_control_min_area: float = 375.0,
     ) -> None:
         self.k_z = k_z
         self.k_bearing = k_bearing
@@ -80,45 +80,53 @@ class DockingController:
 
         linear_x = self.clamp(linear_x, -self.max_reverse_speed_mps, self.max_approach_speed_mps)
 
-        # [개선] 마커의 화면상 면적(area)에 따라 제어 방식을 동적으로 변경합니다.
-        # 마커가 멀리 있어 작게 보일 때 (area < yaw_control_min_area)는 yaw 추정치가 불안정하므로,
-        # 횡방향 오차(x_m)와 방위각(bearing)만으로 조향하여 안정성을 확보합니다.
-        # 마커가 충분히 가까워지면(area >= yaw_control_min_area) yaw 추정치가 안정되므로,
-        # 마커 법선 각도(marker_normal_yaw_rad)까지 제어에 사용하여 정밀한 커브 정렬을 수행합니다.
-        if obs.area >= self.yaw_control_min_area:
-            # 마커가 가까워 yaw 추정치가 신뢰할만할 때: 3개 오차 모두 사용
-            angular_z = (
-                -self.k_bearing * obs.bearing_rad
-                -self.k_lateral * obs.x_m
-                -self.k_normal_yaw * obs.marker_normal_yaw_rad
-            )
-        else:
-            # 마커가 멀어 yaw 추정치가 불안정할 때: yaw 항을 제외하고 제어
-            angular_z = -self.k_bearing * obs.bearing_rad - self.k_lateral * obs.x_m
+        # [핵심 개선] 대각선 위치에서 마커 방위각 오차가 0.04 rad(~2.3도) 이상이면 제자리 회전(Spot Turn) 수행
+        is_spot_turn = abs(obs.bearing_rad) > 0.04
 
-        angular_z = self.clamp(angular_z, -self.approach_angular_clamp_rps, self.approach_angular_clamp_rps)
+        if is_spot_turn:
+            linear_x = 0.0
+            # 마커를 프레임 중앙(Center)으로 당겨오기 위한 회전각속도 계산 (게인 1.5배)
+            angular_z = -self.k_bearing * 1.5 * obs.bearing_rad
+            # 실물 터틀봇 바퀴 마찰력을 뚫기 위한 최소 제자리 회전 속도(0.15 rad/s) 강제 보장
+            if abs(angular_z) < 0.15:
+                angular_z = 0.15 if angular_z > 0 else -0.15
+            # 제자리 회전 시 한도 캡을 0.40 rad/s로 확보하여 확실한 중앙 정렬 수행
+            angular_z = self.clamp(angular_z, -0.40, 0.40)
+        else:
+            # 방위각이 중앙 영역에 들어왔을 때 전진하면서 미세 커브 정렬
+            if obs.area >= self.yaw_control_min_area:
+                angular_z = (
+                    -self.k_bearing * obs.bearing_rad
+                    -self.k_lateral * obs.x_m
+                    -self.k_normal_yaw * obs.marker_normal_yaw_rad
+                )
+            else:
+                angular_z = -self.k_bearing * obs.bearing_rad - self.k_lateral * obs.x_m
+
+            angular_z = self.clamp(angular_z, -self.approach_angular_clamp_rps, self.approach_angular_clamp_rps)
 
         return linear_x, angular_z
 
     def compute_align_cmd(self, obs: ArucoObservation) -> Tuple[float, float]:
         """ALIGN_DOCK_AXIS: 0.50m 대기점 도달 후 마커 벽면 수직(90도 직각) 정밀 정렬 연산"""
-        # 방위각 + 횡오차 + 벽면 수직 법선 각도를 정밀 조합하여 최종 수직 직각 정렬 완수
         angular_z = (
             -self.k_bearing * obs.bearing_rad
             -self.k_lateral * obs.x_m
             -self.k_normal_yaw * obs.marker_normal_yaw_rad
         )
-        angular_z = self.clamp(angular_z, -self.align_angular_clamp_rps, self.align_angular_clamp_rps)
 
-        # 수직 직각 오차가 남아있는 경우 0.012 m/s 서행 정렬
-        if (
-            abs(obs.x_m) > 0.04
-            or abs(obs.bearing_rad) > self.align_bearing_threshold_rad
-            or abs(obs.marker_normal_yaw_rad) > 0.10
-        ):
+        # 방위각 오차 또는 마커 법선 각도 오차가 큰 경우 전진을 멈추고 제자리 회전 정렬 우선
+        if abs(obs.bearing_rad) > self.align_bearing_threshold_rad or abs(obs.marker_normal_yaw_rad) > 0.10:
+            linear_x = 0.0
+            if abs(angular_z) < 0.12:
+                angular_z = 0.12 if angular_z > 0 else -0.12
+            angular_z = self.clamp(angular_z, -0.30, 0.30)
+        elif abs(obs.x_m) > 0.04:
             linear_x = 0.012
+            angular_z = self.clamp(angular_z, -self.align_angular_clamp_rps, self.align_angular_clamp_rps)
         else:
             linear_x = self.align_forward_speed_mps
+            angular_z = self.clamp(angular_z, -self.align_angular_clamp_rps, self.align_angular_clamp_rps)
 
         return linear_x, angular_z
 

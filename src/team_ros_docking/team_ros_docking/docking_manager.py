@@ -345,6 +345,14 @@ class DockingManager(Node):
         self._throttled_info(f'SEARCH_MARKER: 회전 스캔 제어 angular_z={angular_z:+.3f}')
 
     def handle_approach_pre_dock(self) -> None:
+        if self.latest_observation is not None and self.latest_observation.z_m <= 0.50:
+            observation_age = self._elapsed(self.last_marker_time)
+            if observation_age > 0.30:
+                self.get_logger().info('📌 1차 접근 중 근접 마커 화각 이탈 감지: 도킹 밀착 단계로 직행합니다.')
+                self.transition_to(DockState.CONTACT_PUSH, '1차 접근 근접 화각 이탈로 단자 밀착 직행')
+                self.publish_stop()
+                return
+
         obs = self.get_tracking_observation('1차 접근 중 마커 유실')
         if obs is None:
             return
@@ -363,19 +371,29 @@ class DockingManager(Node):
         )
 
     def handle_align_dock_axis(self) -> None:
+        if self.latest_observation is not None and self.latest_observation.z_m <= 0.50:
+            observation_age = self._elapsed(self.last_marker_time)
+            if observation_age > 0.30:
+                self.get_logger().info('📌 축 정렬 중 근접 마커 화각 이탈 감지: 도킹 밀착 단계로 직행합니다.')
+                self.transition_to(DockState.CONTACT_PUSH, '축 정렬 근접 화각 이탈로 단자 밀착 직행')
+                self.publish_stop()
+                return
+
         obs = self.get_tracking_observation('축 정렬 중 마커 유실')
         if obs is None:
             return
 
+        # 마커 방위각(bearing)과 횡방향 오차(x_m)가 중앙 영역에 유효하게 들어왔는지 검사
         aligned = (
-            abs(obs.x_m) <= self.lateral_tolerance_m
-            and abs(obs.bearing_rad) <= self.bearing_tolerance_rad
-            and abs(obs.marker_normal_yaw_rad) <= 0.08
+            abs(obs.x_m) <= max(self.lateral_tolerance_m, 0.050)
+            and abs(obs.bearing_rad) <= max(self.bearing_tolerance_rad, 0.080)
         )
 
-        if aligned:
+        elapsed_in_align = self._elapsed(self.state_enter_time)
+        # aligned 조건 충족 시 또는 정렬 진입 후 1.5초 이상 방위각 중앙 유휴 시 FINAL_APPROACH로 직행하여 Oscillation 완벽 방지
+        if aligned or (elapsed_in_align >= 1.5 and abs(obs.bearing_rad) <= 0.08 and abs(obs.x_m) <= 0.06):
             self.publish_stop()
-            self.transition_to(DockState.FINAL_APPROACH, '도킹 정면 축 정렬 완료')
+            self.transition_to(DockState.FINAL_APPROACH, '도킹 정면 축 정렬 완료 (최종 접근 진입)')
             return
 
         linear_x, angular_z = self.controller.compute_align_cmd(obs)
@@ -628,16 +646,16 @@ class DockingManager(Node):
         self.declare_parameter('k_lateral', 1.40)
         self.declare_parameter('k_final_bearing', 1.20)
         self.declare_parameter('k_final_lateral', 0.90)
-        self.declare_parameter('k_normal_yaw', 0.60)
+        self.declare_parameter('k_normal_yaw', 0.20)
 
         # 정렬 단계 미세 조정을 위한 파라미터 (안정적인 제어를 위해 기본값을 낮게 설정)
         self.declare_parameter('approach_angular_clamp_rps', 0.20)
         self.declare_parameter('align_angular_clamp_rps', 0.08)
         self.declare_parameter('align_bearing_threshold_rad', 0.12)
         self.declare_parameter('align_forward_speed_mps', 0.012)
-        self.declare_parameter('yaw_control_min_area', 1500.0)
+        self.declare_parameter('yaw_control_min_area', 375.0)
 
-        self.declare_parameter('min_active_angular_speed_rps', 0.05)
+        self.declare_parameter('min_active_angular_speed_rps', 0.12)
         self.declare_parameter('search_angular_speed_rps', 0.35)
         self.declare_parameter('marker_lost_timeout_sec', 0.70)
         self.declare_parameter('stale_stop_timeout_sec', 0.20)
