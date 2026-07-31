@@ -4,6 +4,7 @@ from .states import RobotState
 from .state_machine import RobotStateMachine
 from .events import Event
 from .state_priority import STATE_PRIORITY
+from .robot_state_publisher import RobotStatePublisher
 
 from std_srvs.srv import Trigger
 from team_ros_interfaces.srv import (
@@ -17,6 +18,7 @@ from rclpy.qos import QoSProfile, DurabilityPolicy
 """
 robot_state_manager/
 ├── robot_state_manager.py      # ROS2 Node (오케스트레이터)
+├── robot_state_publisher.py    # 헬스 체크 & 상태 퍼블리셔 모듈
 ├── state_machine.py            # 상태 머신
 ├── transition_table.py         # 상태 전이 정의
 ├── states.py                   # RobotState
@@ -60,14 +62,8 @@ class RobotStateManager(Node):
         self.cancel_docking_client = self.create_client(Trigger, "/cancel_docking")
 
     def _set_publisher(self):
-        qos = QoSProfile(depth=1)
-        qos.durability = DurabilityPolicy.TRANSIENT_LOCAL
-
-        self.state_pub = self.create_publisher(
-            String,
-            "/mission/state",
-            qos
-        )
+        # robot_state_publisher 모듈 인스턴스화 (상태 및 하드웨어 헬스 체크 퍼블리시)
+        self.state_publisher = RobotStatePublisher(self)
 
     def _set_subcriptions(self):
         # debug & reset service
@@ -115,6 +111,7 @@ class RobotStateManager(Node):
             self._dispatch_event(Event.HOME_ARRIVED)
 
     def _on_patrol_status(self, msg: PatrolStatus):
+        self.state_publisher.update_patrol_info(msg)
         if self.fsm.state == RobotState.PATROL:
             # STATE_COMPLETED (4) 또는 EVENT_PATROL_FINISHED (1)
             if msg.state == 4 or msg.event == 1:
@@ -169,9 +166,7 @@ class RobotStateManager(Node):
         self.on_enter_state(current)
 
     def _publish_state(self):
-        msg = String()
-        msg.data = self.fsm.state.name
-        self.state_pub.publish(msg)
+        self.state_publisher.publish_status()
 
     def on_enter_state(self, state):
         self.get_logger().info(f"[ENTER] {state.name}")
