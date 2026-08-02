@@ -8,7 +8,7 @@ from .robot_state_publisher import RobotStatePublisher
 
 from std_srvs.srv import Trigger
 from team_ros_interfaces.srv import (
-    StartPatrol, DebugEvent
+    StartPatrol, DispatchEvent
 )
 from team_ros_interfaces.msg import PatrolStatus
 from std_msgs.msg import String, Bool
@@ -68,9 +68,9 @@ class RobotStateManager(Node):
     def _set_subcriptions(self):
         # debug & reset service
         self.create_service(
-            DebugEvent,
-            "/debug/send_event",
-            self._on_debug_event,
+            DispatchEvent,
+            "/dispatch_event",
+            self._on_dispatch_event
         )
 
         self.create_service(
@@ -126,13 +126,30 @@ class RobotStateManager(Node):
                 self.get_logger().info("순찰 취소 이벤트 수신: FSM 상태를 STANDBY로 복구")
                 self._dispatch_event(Event.CANCEL_PATROL)
 
-    def _on_debug_event(self, request, response):
+    def _on_dispatch_event(self, request, response):
         try:
             event = Event[request.event_name]
+
+            # FSM 상태 전이가 유효한지 확인
+            next_state = self.fsm.get_next_state(event)
+            if next_state is None:
+                err_msg = f"Invalid transition from {self.fsm.state.name} with event {event.name}"
+                self.get_logger().warn(err_msg)
+                response.success = False
+                response.message = err_msg
+                return response
+
+            # 유효하면 이벤트 처리
             self._receive_event(event)
             response.success = True
-            response.message = f"FSM Event {event.name} dispatched"
+            response.message = f"FSM Event {event.name} dispatched successfully"
+        except KeyError:
+            err_msg = f"Unknown event name: '{request.event_name}'"
+            self.get_logger().error(err_msg)
+            response.success = False
+            response.message = err_msg
         except Exception as e:
+            self.get_logger().error(f"Error dispatching event: {e}")
             response.success = False
             response.message = str(e)
         return response

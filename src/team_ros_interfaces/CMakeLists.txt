@@ -15,7 +15,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
     "msg/PatrolStatus.msg"
     "msg/AudioCommand.msg"
     "srv/StartPatrol.srv"
-    "srv/DebugEvent.srv"
+    "srv/DispatchEvent.srv"
     "srv/DebugPatrol.srv"
     "srv/SetInitialPose.srv"
     "srv/NavigateToWaypoint.srv"

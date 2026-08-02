@@ -6,7 +6,7 @@ team_ros_bringup - 순찰 및 상태 제어 대화형 CLI 도구
 import rclpy
 from rclpy.node import Node
 from std_srvs.srv import Trigger
-from team_ros_interfaces.srv import StartPatrol, DebugEvent, SetInitialPose
+from team_ros_interfaces.srv import StartPatrol, SetInitialPose, DispatchEvent
 
 
 class TestCLI(Node):
@@ -17,11 +17,12 @@ class TestCLI(Node):
         self.stop_patrol_client = self.create_client(Trigger, '/stop_patrol')
         self.resume_patrol_client = self.create_client(Trigger, '/resume_patrol')
         self.cancel_patrol_client = self.create_client(Trigger, '/cancel_patrol')
-        self.debug_event_client = self.create_client(DebugEvent, '/debug/send_event')
+        self.dispatch_event_client = self.create_client(DispatchEvent, '/dispatch_event')
         self.set_initial_pose_client = self.create_client(SetInitialPose, '/set_initial_pose')
         self.start_docking_client = self.create_client(Trigger, '/start_docking')
         self.start_visual_docking_client = self.create_client(Trigger, '/start_visual_docking')
         self.reset_standby_client = self.create_client(Trigger, '/reset_to_standby')
+        self.toggle_mute_client = self.create_client(Trigger, '/audio/toggle_mute')
 
     def send_start_visual_docking(self):
         """/start_visual_docking 서비스 호출 (Nav2 생략, 시각 도킹 단독)"""
@@ -34,7 +35,6 @@ class TestCLI(Node):
         res = future.result()
         if res:
             print(f'📷 [ArUco 시각 도킹 단독 응답] success={res.success}, message="{res.message}"')
-        self.toggle_mute_client = self.create_client(Trigger, '/audio/toggle_mute')
 
     def send_reset_standby(self):
         """/reset_to_standby 서비스 호출 (강제 STANDBY 전환)"""
@@ -136,16 +136,16 @@ class TestCLI(Node):
             print(f'🚫 [취소/초기화 응답] success={res.success}, message="{res.message}"')
 
     def send_debug_event(self, event_name='START_PATROL'):
-        req = DebugEvent.Request()
+        req = DispatchEvent.Request()
         req.event_name = event_name
-        if not self.debug_event_client.wait_for_service(timeout_sec=1.0):
-            print(f'❌ /debug/send_event 서비스를 찾을 수 없습니다. ({event_name})')
+        if not self.dispatch_event_client.wait_for_service(timeout_sec=1.0):
+            print(f'❌ /dispatch_event 서비스를 찾을 수 없습니다. ({event_name})')
             return
-        future = self.debug_event_client.call_async(req)
+        future = self.dispatch_event_client.call_async(req)
         rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
         res = future.result()
         if res:
-            print(f'⚡ [FSM 이벤트 ({event_name}) 응답] success={res.success}, message="{res.message}"')
+            print(f'⚡ [FSM 이벤트 발송 ({event_name}) 응답] success={res.success}, message="{res.message}"')
 
 
 MENU_OPTIONS = [

@@ -1,0 +1,7 @@
+# FSM 이벤트를 발생시키기 위한 공식 서비스
+string event_name
+---
+# 성공 여부
+bool success
+# 처리 결과 메시지
+string message
