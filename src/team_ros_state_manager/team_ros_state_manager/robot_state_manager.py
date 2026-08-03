@@ -57,6 +57,8 @@ class RobotStateManager(Node):
 
     def _set_clients(self):
         self.start_patrol_client = self.create_client(StartPatrol, "/start_patrol")
+        self.stop_patrol_client = self.create_client(Trigger, "/stop_patrol")
+        self.resume_patrol_client = self.create_client(Trigger, "/resume_patrol")
         self.cancel_patrol_client = self.create_client(Trigger, "/cancel_patrol")
         self.start_docking_client = self.create_client(Trigger, "/start_docking")
         self.cancel_docking_client = self.create_client(Trigger, "/cancel_docking")
@@ -180,17 +182,26 @@ class RobotStateManager(Node):
         previous, current = self.fsm.dispatch(event)
         self.get_logger().info(f"[STATE] {previous.name} -> {current.name}")
         self._publish_state()
-        self.on_enter_state(current)
+        self.on_enter_state(current, previous)
 
     def _publish_state(self):
         self.state_publisher.publish_status()
 
-    def on_enter_state(self, state):
-        self.get_logger().info(f"[ENTER] {state.name}")
+    def on_enter_state(self, state, previous_state=None):
+        self.get_logger().info(f"[ENTER] {state.name} (from {previous_state.name if previous_state else 'NONE'})")
 
         match state:
             case RobotState.PATROL:
-                self.call_start_patrol()
+                if previous_state == RobotState.REMOTE_CONTROL:
+                    self.call_resume_patrol()
+                else:
+                    self.call_start_patrol()
+
+            case RobotState.REMOTE_CONTROL:
+                if previous_state == RobotState.PATROL:
+                    self.call_stop_patrol()
+                else:
+                    self._cancel_current_task()
 
             case RobotState.RETURN_HOME:
                 self._cancel_current_task()
@@ -216,6 +227,18 @@ class RobotStateManager(Node):
             self.get_logger().info(f"/start_patrol response = {response.success}")
         except Exception as e:
             self.get_logger().error(str(e))
+
+    def call_stop_patrol(self):
+        self.get_logger().info("Calling /stop_patrol service to pause patrol...")
+        if self.stop_patrol_client.wait_for_service(timeout_sec=0.5):
+            req = Trigger.Request()
+            self.stop_patrol_client.call_async(req)
+
+    def call_resume_patrol(self):
+        self.get_logger().info("Calling /resume_patrol service to resume patrol...")
+        if self.resume_patrol_client.wait_for_service(timeout_sec=0.5):
+            req = Trigger.Request()
+            self.resume_patrol_client.call_async(req)
 
     def call_start_docking(self):
         self.get_logger().info("Calling /start_docking service...")
