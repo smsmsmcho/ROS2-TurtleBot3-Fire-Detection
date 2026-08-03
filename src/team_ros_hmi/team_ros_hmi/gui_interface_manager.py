@@ -47,6 +47,9 @@ class GuiInterfaceManager(Node):
         self.dispatch_event_client = self.create_client(
             DispatchEvent, '/dispatch_event', callback_group=self.cb_group
         )
+        self.emergency_stop_client = self.create_client(
+            Trigger, '/emergency_stop', callback_group=self.cb_group
+        )
 
         # 2. patrol_manager와 통신할 클라이언트 (순찰 일시정지/재개)
         self.stop_patrol_client = self.create_client(
@@ -266,11 +269,17 @@ class GuiInterfaceManager(Node):
         return response
 
     def _emergency_stop_handler(self, request, response):
-        """긴급 정지 요청 핸들러 (robot_state_manager 구현 예정으로 임시 PASS 처리)"""
-        self.get_logger().info("GUI 긴급 정지 요청 수신 (임시 PASS 처리)")
-        # return self._dispatch_event_handler(request, response, 'EMERGENCY', '긴급 정지')
+        """GUI 긴급 정지 요청 -> robot_state_manager의 /emergency_stop 서비스 호출 중계"""
+        self.get_logger().warn("🚨 GUI 긴급 정지 명령 수신 -> robot_state_manager (/emergency_stop) 호출 중계")
+        if not self.emergency_stop_client.wait_for_service(timeout_sec=1.0):
+            response.success = False
+            response.message = "robot_state_manager (/emergency_stop) 서비스에 연결할 수 없습니다."
+            self.get_logger().error(response.message)
+            return response
+
+        self.emergency_stop_client.call_async(Trigger.Request())
         response.success = True
-        response.message = "[PASS] 긴급 정지 요청 처리 완료 (구현 예정)"
+        response.message = "비상 정지 명령이 robot_state_manager로 성공적으로 전달되었습니다."
         return response
 
 
