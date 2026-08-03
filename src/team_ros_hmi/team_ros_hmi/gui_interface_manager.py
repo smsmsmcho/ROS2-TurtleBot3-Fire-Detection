@@ -14,7 +14,8 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.callback_groups import ReentrantCallbackGroup
 
 from std_srvs.srv import Trigger
-from team_ros_interfaces.srv import DispatchEvent, GetWaypoints
+from geometry_msgs.msg import Twist
+from team_ros_interfaces.srv import DispatchEvent, GetWaypoints, SetRemoteControl
 from team_ros_interfaces.msg import RobotStatus
 
 try:
@@ -22,7 +23,6 @@ try:
     HAS_AMENT = True
 except ImportError:
     HAS_AMENT = False
-
 
 
 class GuiInterfaceManager(Node):
@@ -71,7 +71,22 @@ class GuiInterfaceManager(Node):
             callback_group=self.cb_group
         )
 
-        self.get_logger().info("✅ GUI Interface Manager가 시작되었습니다. (/gui/* 서비스 제공 중)")
+        # 4. 원격 제어 (Remote Control) 인터페이스 설정
+        self.cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel', 10)
+        self.create_subscription(
+            Twist,
+            '/gui/cmd_vel',
+            self._gui_cmd_vel_callback,
+            10
+        )
+        self.create_service(
+            SetRemoteControl,
+            '/gui/set_remote_control',
+            self._set_remote_control_handler,
+            callback_group=self.cb_group
+        )
+
+        self.get_logger().info("✅ GUI Interface Manager가 시작되었습니다. (/gui/* 서비스 및 토픽 제공 중)")
 
     def _robot_status_callback(self, msg: RobotStatus):
         self.current_robot_state = msg.state
@@ -172,6 +187,22 @@ class GuiInterfaceManager(Node):
             self.get_logger().error(response.message)
 
         return response
+
+    def _gui_cmd_vel_callback(self, msg: Twist):
+        """GUI 조종 신호 수신 게이트키퍼 (REMOTE_CONTROL 상태에서만 /cmd_vel로 중계)"""
+        if self.current_robot_state == 'REMOTE_CONTROL':
+            self.cmd_vel_pub.publish(msg)
+        else:
+            self.get_logger().warn(
+                f"원격 제어 무시: 현재 로봇 상태가 REMOTE_CONTROL이 아닙니다. (현재: {self.current_robot_state})",
+                throttle_duration_sec=2.0
+            )
+
+    def _set_remote_control_handler(self, request, response):
+        """원격 제어 토글 요청 핸들러 (enable=True: ADMIN_REMOTE, enable=False: REMOTE_FINISHED)"""
+        event_name = 'ADMIN_REMOTE' if request.enable else 'REMOTE_FINISHED'
+        command_name = '원격 제어 활성화' if request.enable else '원격 제어 해제'
+        return self._dispatch_event_handler(request, response, event_name, command_name)
 
 
 def main(args=None):
