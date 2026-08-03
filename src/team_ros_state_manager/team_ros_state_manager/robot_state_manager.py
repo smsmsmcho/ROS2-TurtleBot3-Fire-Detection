@@ -116,8 +116,9 @@ class RobotStateManager(Node):
         # 0. 상세 사유 갱신 및 안내
         self.state_publisher.update_detailed_reason("EMERGENCY_STOP: System Shutting Down")
 
-        # 1. FSM 전이 (EMERGENCY_STOP) 및 모든 작업 취소
-        self._dispatch_event(Event.EMERGENCY)
+        # 1. FSM 상태 강제 리셋 (EMERGENCY_STOP) 및 모든 작업 취소 (테이블 조회 없이 즉시 집행)
+        self.fsm.reset(RobotState.EMERGENCY_STOP)
+        self._publish_state()
         self._cancel_current_task()
 
         # 2. 속도 0 퍼블리시 (/cmd_vel)
