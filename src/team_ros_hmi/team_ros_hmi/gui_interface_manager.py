@@ -7,14 +7,22 @@ team_ros_hmi - GUI/HMI 연동 게이트웨이 노드
   '게이트웨이' 역할을 수행하여, 핵심 로직과 UI를 분리합니다.
 """
 
+import os
 import rclpy
 from rclpy.node import Node
 from rclpy.executors import MultiThreadedExecutor
 from rclpy.callback_groups import ReentrantCallbackGroup
 
 from std_srvs.srv import Trigger
-from team_ros_interfaces.srv import DispatchEvent
+from team_ros_interfaces.srv import DispatchEvent, GetWaypoints
 from team_ros_interfaces.msg import RobotStatus
+
+try:
+    from ament_index_python.packages import get_package_share_directory
+    HAS_AMENT = True
+except ImportError:
+    HAS_AMENT = False
+
 
 
 class GuiInterfaceManager(Node):
@@ -53,6 +61,15 @@ class GuiInterfaceManager(Node):
         self.create_service(Trigger, "/gui/return_home", lambda req, res: self._dispatch_event_handler(req, res, 'ADMIN_RETURN_HOME', "강제 복귀"), callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/stop_patrol", self._stop_patrol_handler, callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/resume_patrol", self._resume_patrol_handler, callback_group=self.cb_group)
+
+        # YAML 정보 요청 서비스 생성
+        self.declare_parameter('yaml_path', '')
+        self.create_service(
+            GetWaypoints,
+            '/gui/get_waypoints',
+            self._get_waypoints_handler,
+            callback_group=self.cb_group
+        )
 
         self.get_logger().info("✅ GUI Interface Manager가 시작되었습니다. (/gui/* 서비스 제공 중)")
 
@@ -100,6 +117,60 @@ class GuiInterfaceManager(Node):
         self.resume_patrol_client.call_async(Trigger.Request())
         response.success = True
         response.message = "순찰 재개 명령을 전달했습니다."
+        return response
+
+    def _resolve_yaml_path(self) -> str | None:
+        """주행 경로 YAML 파일 경로 탐색 (Parameter -> Ament Package Share -> Fallback Path)"""
+        param_path = self.get_parameter('yaml_path').value
+        if param_path and os.path.exists(param_path):
+            return param_path
+
+        if HAS_AMENT:
+            try:
+                pkg_share = get_package_share_directory('team_ros_patrol')
+                share_path = os.path.join(pkg_share, 'waypoints', 'ros_project_waypoints.yaml')
+                if os.path.exists(share_path):
+                    return share_path
+            except Exception:
+                pass
+
+        # 소스 환경 경로 Fallback
+        source_path = os.path.normpath(
+            os.path.join(
+                os.path.dirname(__file__), '..', '..', 'team_ros_patrol', 'waypoints', 'ros_project_waypoints.yaml'
+            )
+        )
+        if os.path.exists(source_path):
+            return source_path
+
+        return None
+
+    def _get_waypoints_handler(self, request, response):
+        """주행경로(Waypoints) YAML 파일 정보를 GUI로 전달하는 서비스 핸들러"""
+        self.get_logger().info("GUI로부터 주행경로(Waypoints) YAML 정보 요청 수신 -> /gui/get_waypoints")
+        yaml_path = self._resolve_yaml_path()
+
+        if not yaml_path or not os.path.exists(yaml_path):
+            response.success = False
+            response.message = f"주행 경로 YAML 파일을 찾을 수 없습니다. (경로: {yaml_path})"
+            response.yaml_raw = ""
+            self.get_logger().error(response.message)
+            return response
+
+        try:
+            with open(yaml_path, 'r', encoding='utf-8') as f:
+                yaml_content = f.read()
+
+            response.success = True
+            response.message = f"주행경로 YAML 전송 완료: {os.path.basename(yaml_path)}"
+            response.yaml_raw = yaml_content
+            self.get_logger().info(f"✅ GUI로 주행경로 YAML 데이터를 성공적으로 전달했습니다. ({yaml_path})")
+        except Exception as e:
+            response.success = False
+            response.message = f"YAML 파일 읽기 오류: {str(e)}"
+            response.yaml_raw = ""
+            self.get_logger().error(response.message)
+
         return response
 
 
