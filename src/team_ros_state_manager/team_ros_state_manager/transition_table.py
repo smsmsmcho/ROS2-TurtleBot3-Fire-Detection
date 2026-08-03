@@ -64,6 +64,10 @@ TRANSITIONS = {
         RobotState.STANDBY,
         Event.SYSTEM_ERROR,
     ): RobotState.ERROR,
+    (
+        RobotState.STANDBY,
+        Event.ADMIN_REMOTE,
+    ): RobotState.REMOTE_CONTROL,
     # ==========================================================
     # PATROL
     #
@@ -121,6 +125,11 @@ TRANSITIONS = {
         RobotState.PATROL,
         Event.CANCEL_PATROL,
     ): RobotState.STANDBY,
+    # 원격 제어 요청 시 원격 제어 상태로 전이
+    (
+        RobotState.PATROL,
+        Event.ADMIN_REMOTE,
+    ): RobotState.REMOTE_CONTROL,
     # ==========================================================
     # ANOMALY_CHECK
     #
@@ -225,6 +234,11 @@ TRANSITIONS = {
         RobotState.REMOTE_CONTROL,
         Event.EMERGENCY,
     ): RobotState.EMERGENCY_STOP,
+    # 원격 제어 종료 후 순찰 복귀
+    (
+        RobotState.REMOTE_CONTROL,
+        Event.ADMIN_RESUME,
+    ): RobotState.PATROL,
     # ==========================================================
     # RETURN_HOME
     #
