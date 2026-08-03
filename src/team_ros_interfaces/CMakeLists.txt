@@ -19,6 +19,8 @@ rosidl_generate_interfaces(${PROJECT_NAME}
     "srv/DebugPatrol.srv"
     "srv/SetInitialPose.srv"
     "srv/NavigateToWaypoint.srv"
+    "srv/GetWaypoints.srv"
+    "srv/SetRemoteControl.srv"
     DEPENDENCIES
     std_msgs
 )

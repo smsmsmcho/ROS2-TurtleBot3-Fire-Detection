@@ -29,6 +29,7 @@ setup(
         'console_scripts': [
             'hmi_manager = team_ros_hmi.hmi_manager:main',
             'sound_player = team_ros_hmi.sound_player:main',
+            "gui_interface_manager = team_ros_hmi.gui_interface_manager:main",
         ],
     },
 )

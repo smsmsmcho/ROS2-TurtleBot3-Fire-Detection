@@ -46,10 +46,18 @@ def generate_launch_description():
         }]
     )
 
+    gui_interface_manager_node = Node(
+        package='team_ros_hmi',
+        executable='gui_interface_manager',
+        name='gui_interface_manager',
+        output='screen'
+    )
+
     ld = LaunchDescription()
     ld.add_action(declare_use_sim_time_cmd)
     ld.add_action(declare_sound_enabled_cmd)
     ld.add_action(hmi_manager_node)
     ld.add_action(sound_player_node)
+    ld.add_action(gui_interface_manager_node)
 
     return ld
