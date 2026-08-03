@@ -1,0 +1,6 @@
+# [Request]
+bool enable    # true: 원격 제어 시작 (ADMIN_REMOTE), false: 원격 제어 해제 (REMOTE_FINISHED)
+---
+# [Response]
+bool success   # 성공 여부
+string message # 결과 메시지
