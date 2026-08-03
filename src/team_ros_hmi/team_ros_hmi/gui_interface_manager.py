@@ -8,6 +8,7 @@ team_ros_hmi - GUI/HMI 연동 게이트웨이 노드
 """
 
 import os
+import yaml
 import rclpy
 from rclpy.node import Node
 from rclpy.executors import MultiThreadedExecutor
@@ -15,7 +16,7 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 
 from std_srvs.srv import Trigger
 from geometry_msgs.msg import Twist
-from team_ros_interfaces.srv import DispatchEvent, GetWaypoints, SetRemoteControl
+from team_ros_interfaces.srv import DispatchEvent, GetWaypoints, SetRemoteControl, SetInitialPose
 from team_ros_interfaces.msg import RobotStatus
 
 try:
@@ -47,7 +48,7 @@ class GuiInterfaceManager(Node):
             DispatchEvent, '/dispatch_event', callback_group=self.cb_group
         )
 
-        # 2. patrol_manager와 직접 통신할 클라이언트 (일시정지/재개)
+        # 2. patrol_manager와 통신할 클라이언트 (순찰 일시정지/재개)
         self.stop_patrol_client = self.create_client(
             Trigger, '/stop_patrol', callback_group=self.cb_group
         )
@@ -55,14 +56,19 @@ class GuiInterfaceManager(Node):
             Trigger, '/resume_patrol', callback_group=self.cb_group
         )
 
-        # 3. GUI에 노출할 서비스 API 생성
+        # 3. navigation_manager와 통신할 클라이언트 (AMCL 초기 위치 보정)
+        self.set_initial_pose_client = self.create_client(
+            SetInitialPose, '/set_initial_pose', callback_group=self.cb_group
+        )
+
+        # 4. GUI 노출 순찰 및 제어 서비스 API
         self.create_service(Trigger, "/gui/start_patrol", lambda req, res: self._dispatch_event_handler(req, res, 'START_PATROL', "순찰 시작"), callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/cancel_patrol", lambda req, res: self._dispatch_event_handler(req, res, 'CANCEL_PATROL', "순찰 취소"), callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/return_home", lambda req, res: self._dispatch_event_handler(req, res, 'ADMIN_RETURN_HOME', "강제 복귀"), callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/stop_patrol", self._stop_patrol_handler, callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/resume_patrol", self._resume_patrol_handler, callback_group=self.cb_group)
 
-        # YAML 정보 요청 서비스 생성
+        # 5. YAML 정보 요청 서비스 생성
         self.declare_parameter('yaml_path', '')
         self.create_service(
             GetWaypoints,
@@ -71,7 +77,7 @@ class GuiInterfaceManager(Node):
             callback_group=self.cb_group
         )
 
-        # 4. 원격 제어 (Remote Control) 인터페이스 설정
+        # 6. 원격 제어 (Remote Control) 인터페이스 설정
         self.cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self.create_subscription(
             Twist,
@@ -83,6 +89,14 @@ class GuiInterfaceManager(Node):
             SetRemoteControl,
             '/gui/set_remote_control',
             self._set_remote_control_handler,
+            callback_group=self.cb_group
+        )
+
+        # 7. AMCL 원클릭 초기위치 설정 서비스 API
+        self.create_service(
+            Trigger,
+            '/gui/init_amcl_pose',
+            self._init_amcl_pose_handler,
             callback_group=self.cb_group
         )
 
@@ -203,6 +217,45 @@ class GuiInterfaceManager(Node):
         event_name = 'ADMIN_REMOTE' if request.enable else 'REMOTE_FINISHED'
         command_name = '원격 제어 활성화' if request.enable else '원격 제어 해제'
         return self._dispatch_event_handler(request, response, event_name, command_name)
+
+    def _init_amcl_pose_handler(self, request, response):
+        """원클릭 AMCL 초기 위치 설정 (YAML의 initial_pose 또는 기본 홈 위치 사용)"""
+        self.get_logger().info("GUI 원클릭 AMCL 초기 위치 설정 요청 수신 -> /gui/init_amcl_pose")
+        if not self.set_initial_pose_client.wait_for_service(timeout_sec=1.0):
+            response.success = False
+            response.message = "Navigation(/set_initial_pose) 서비스에 연결할 수 없습니다."
+            self.get_logger().error(response.message)
+            return response
+
+        # 기본 초기 위치값 (-1.804, -0.293, -0.009)
+        x, y, yaw, frame_id = -1.804, -0.293, -0.009, "map"
+
+        # YAML 경로 탐색 후 initial_pose 읽기 시도
+        yaml_path = self._resolve_yaml_path()
+        if yaml_path and os.path.exists(yaml_path):
+            try:
+                with open(yaml_path, 'r', encoding='utf-8') as f:
+                    data = yaml.safe_load(f)
+                    if isinstance(data, dict):
+                        frame_id = data.get('frame_id', 'map')
+                        init_pose = data.get('initial_pose', {})
+                        if init_pose:
+                            x = float(init_pose.get('x', x))
+                            y = float(init_pose.get('y', y))
+                            yaw = float(init_pose.get('yaw', yaw))
+            except Exception as e:
+                self.get_logger().warn(f"YAML에서 initial_pose 읽기 실패, 기본값 사용: {e}")
+
+        req = SetInitialPose.Request()
+        req.x = x
+        req.y = y
+        req.yaw = yaw
+        req.frame_id = frame_id
+
+        self.set_initial_pose_client.call_async(req)
+        response.success = True
+        response.message = f"AMCL 초기 위치 설정 요청 완료 (x={x:.3f}, y={y:.3f}, yaw={yaw:.3f})"
+        return response
 
 
 def main(args=None):
