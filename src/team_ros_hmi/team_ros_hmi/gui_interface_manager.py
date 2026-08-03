@@ -35,7 +35,7 @@ class GuiInterfaceManager(Node):
         # 여러 서비스/클라이언트를 동시에 처리하기 위한 Reentrant 콜백 그룹
         self.cb_group = ReentrantCallbackGroup()
 
-        self.current_robot_state = "STARTUP"
+        self.current_robot_state = ""
         self.create_subscription(
             RobotStatus,
             '/robot_status',
@@ -61,14 +61,20 @@ class GuiInterfaceManager(Node):
             SetInitialPose, '/set_initial_pose', callback_group=self.cb_group
         )
 
-        # 4. GUI 노출 순찰 및 제어 서비스 API
+        # GUI 노출 순찰 및 제어 서비스 API
+        self._set_gui_api_service()
+
+        self.get_logger().info("✅ GUI Interface Manager가 시작되었습니다. (/gui/* 서비스 및 토픽 제공 중)")
+
+    def _set_gui_api_service(self):
+
         self.create_service(Trigger, "/gui/start_patrol", lambda req, res: self._dispatch_event_handler(req, res, 'START_PATROL', "순찰 시작"), callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/cancel_patrol", lambda req, res: self._dispatch_event_handler(req, res, 'CANCEL_PATROL', "순찰 취소"), callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/return_home", lambda req, res: self._dispatch_event_handler(req, res, 'ADMIN_RETURN_HOME', "강제 복귀"), callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/stop_patrol", self._stop_patrol_handler, callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/resume_patrol", self._resume_patrol_handler, callback_group=self.cb_group)
-
-        # 5. YAML 정보 요청 서비스 생성
+        
+        # YAML 정보 요청 서비스 생성
         self.declare_parameter('yaml_path', '')
         self.create_service(
             GetWaypoints,
@@ -77,7 +83,7 @@ class GuiInterfaceManager(Node):
             callback_group=self.cb_group
         )
 
-        # 6. 원격 제어 (Remote Control) 인터페이스 설정
+        # 원격 제어 (Remote Control) 인터페이스 설정
         self.cmd_vel_pub = self.create_publisher(Twist, '/cmd_vel', 10)
         self.create_subscription(
             Twist,
@@ -85,6 +91,7 @@ class GuiInterfaceManager(Node):
             self._gui_cmd_vel_callback,
             10
         )
+
         self.create_service(
             SetRemoteControl,
             '/gui/set_remote_control',
@@ -92,7 +99,7 @@ class GuiInterfaceManager(Node):
             callback_group=self.cb_group
         )
 
-        # 7. AMCL 원클릭 초기위치 설정 서비스 API
+        # AMCL 원클릭 초기위치 설정 서비스 API
         self.create_service(
             Trigger,
             '/gui/init_amcl_pose',
@@ -100,7 +107,8 @@ class GuiInterfaceManager(Node):
             callback_group=self.cb_group
         )
 
-        self.get_logger().info("✅ GUI Interface Manager가 시작되었습니다. (/gui/* 서비스 및 토픽 제공 중)")
+        # 긴급 정지 서비스 API
+        self.create_service(Trigger, "/gui/emergency_stop", self._emergency_stop_handler, callback_group=self.cb_group)
 
     def _robot_status_callback(self, msg: RobotStatus):
         self.current_robot_state = msg.state
@@ -256,6 +264,13 @@ class GuiInterfaceManager(Node):
         response.success = True
         response.message = f"AMCL 초기 위치 설정 요청 완료 (x={x:.3f}, y={y:.3f}, yaw={yaw:.3f})"
         return response
+
+    def _emergency_stop_handler(self, request, response):
+        """
+        긴급 정지/해제 요청
+        """
+
+        
 
 
 def main(args=None):
