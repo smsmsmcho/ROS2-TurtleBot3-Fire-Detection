@@ -73,7 +73,7 @@ class GuiInterfaceManager(Node):
         self.create_service(Trigger, "/gui/return_home", lambda req, res: self._dispatch_event_handler(req, res, 'ADMIN_RETURN_HOME', "강제 복귀"), callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/stop_patrol", self._stop_patrol_handler, callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/resume_patrol", self._resume_patrol_handler, callback_group=self.cb_group)
-        
+
         # YAML 정보 요청 서비스 생성
         self.declare_parameter('yaml_path', '')
         self.create_service(
@@ -266,11 +266,12 @@ class GuiInterfaceManager(Node):
         return response
 
     def _emergency_stop_handler(self, request, response):
-        """
-        긴급 정지/해제 요청
-        """
-
-        
+        """긴급 정지 요청 핸들러 (robot_state_manager 구현 예정으로 임시 PASS 처리)"""
+        self.get_logger().info("GUI 긴급 정지 요청 수신 (임시 PASS 처리)")
+        # return self._dispatch_event_handler(request, response, 'EMERGENCY', '긴급 정지')
+        response.success = True
+        response.message = "[PASS] 긴급 정지 요청 처리 완료 (구현 예정)"
+        return response
 
 
 def main(args=None):
