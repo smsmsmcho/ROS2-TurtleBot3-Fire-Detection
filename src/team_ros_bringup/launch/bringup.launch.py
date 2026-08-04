@@ -52,7 +52,7 @@ def generate_launch_description():
 
     declare_sensor_port_cmd = DeclareLaunchArgument(
         'sensor_port',
-        default_value='/dev/ttyACM0',
+        default_value='/dev/tb3_sensor',
         description='Arduino 센서 보드 시리얼 포트'
     )
 
