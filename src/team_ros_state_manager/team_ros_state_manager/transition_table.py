@@ -64,6 +64,10 @@ TRANSITIONS = {
         RobotState.STANDBY,
         Event.SYSTEM_ERROR,
     ): RobotState.ERROR,
+    (
+        RobotState.STANDBY,
+        Event.ADMIN_REMOTE,
+    ): RobotState.REMOTE_CONTROL,
     # ==========================================================
     # PATROL
     #
@@ -112,15 +116,16 @@ TRANSITIONS = {
         RobotState.PATROL,
         Event.ADMIN_RETURN_HOME,
     ): RobotState.RETURN_HOME,
-    (
-        RobotState.PATROL,
-        Event.EMERGENCY,
-    ): RobotState.EMERGENCY_STOP,
     # 순찰 취소 시 대기 상태로 복구
     (
         RobotState.PATROL,
         Event.CANCEL_PATROL,
     ): RobotState.STANDBY,
+    # 원격 제어 요청 시 원격 제어 상태로 전이
+    (
+        RobotState.PATROL,
+        Event.ADMIN_REMOTE,
+    ): RobotState.REMOTE_CONTROL,
     # ==========================================================
     # ANOMALY_CHECK
     #
@@ -145,10 +150,6 @@ TRANSITIONS = {
         RobotState.ANOMALY_CHECK,
         Event.ANOMALY_CONFIRMED,
     ): RobotState.WAIT_ADMIN,
-    (
-        RobotState.ANOMALY_CHECK,
-        Event.EMERGENCY,
-    ): RobotState.EMERGENCY_STOP,
     # ==========================================================
     # WAIT_ADMIN
     #
@@ -185,10 +186,6 @@ TRANSITIONS = {
         RobotState.WAIT_ADMIN,
         Event.ADMIN_RETURN_HOME,
     ): RobotState.RETURN_HOME,
-    (
-        RobotState.WAIT_ADMIN,
-        Event.EMERGENCY,
-    ): RobotState.EMERGENCY_STOP,
     # ==========================================================
     # REMOTE_CONTROL
     #
@@ -221,10 +218,11 @@ TRANSITIONS = {
         RobotState.REMOTE_CONTROL,
         Event.CONNECTION_LOST,
     ): RobotState.EMERGENCY_STOP,
+    # 원격 제어 종료 후 순찰 복귀
     (
         RobotState.REMOTE_CONTROL,
-        Event.EMERGENCY,
-    ): RobotState.EMERGENCY_STOP,
+        Event.ADMIN_RESUME,
+    ): RobotState.PATROL,
     # ==========================================================
     # RETURN_HOME
     #

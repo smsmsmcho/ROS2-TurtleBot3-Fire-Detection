@@ -1,3 +1,4 @@
+import subprocess
 import rclpy
 from rclpy.node import Node
 from .states import RobotState
@@ -14,6 +15,7 @@ from team_ros_interfaces.msg import PatrolStatus
 from std_msgs.msg import String, Bool
 
 from rclpy.qos import QoSProfile, DurabilityPolicy
+from geometry_msgs.msg import Twist
 
 """
 robot_state_manager/
@@ -47,6 +49,17 @@ class RobotStateManager(Node):
         # 부팅 완료 이벤트 자동으로 발생시켜 STANDBY 상태로 진입
         self._boot_timer = self.create_timer(0.5, self._on_boot_completed)
 
+
+        # Emergency Stop 서비스 등록 (/emergency_stop 및 /e_stop 호환 등록)
+        self.create_service(
+            Trigger,
+            "/emergency_stop",
+            self._on_emergency_stop,
+        )
+
+        # 긴급 정지 속도 제어 퍼블리셔 (/cmd_vel)
+        self.cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel", 10)
+
     def _on_boot_completed(self):
         if hasattr(self, '_boot_timer') and self._boot_timer:
             self._boot_timer.cancel()
@@ -57,6 +70,8 @@ class RobotStateManager(Node):
 
     def _set_clients(self):
         self.start_patrol_client = self.create_client(StartPatrol, "/start_patrol")
+        self.stop_patrol_client = self.create_client(Trigger, "/stop_patrol")
+        self.resume_patrol_client = self.create_client(Trigger, "/resume_patrol")
         self.cancel_patrol_client = self.create_client(Trigger, "/cancel_patrol")
         self.start_docking_client = self.create_client(Trigger, "/start_docking")
         self.cancel_docking_client = self.create_client(Trigger, "/cancel_docking")
@@ -94,6 +109,60 @@ class RobotStateManager(Node):
             self._on_docked_status,
             10,
         )
+
+        
+    def _on_emergency_stop(self, request, response):
+        self.get_logger().error("🚨 [EMERGENCY STOP] 비상 정지 요청 수신! 정지 및 시스템 종료를 진행합니다.")
+
+        # 0. 상세 사유 갱신 및 안내
+        self.state_publisher.update_detailed_reason("EMERGENCY_STOP: System Shutting Down")
+
+        # 1. FSM 상태 강제 리셋 (EMERGENCY_STOP) 및 모든 작업 취소 (테이블 조회 없이 즉시 집행)
+        self.fsm.reset(RobotState.EMERGENCY_STOP)
+        self._publish_state()
+        self._cancel_current_task()
+
+        # 2. 속도 0 퍼블리시 (/cmd_vel)
+        self._stop_robot()
+
+        # 3. 서비스 응답 생성
+        response.success = True
+        response.message = "Emergency stop executed. System will shutdown shortly."
+
+        # 4. 1.0초 후 시스템 종료 타이머 실행 (응답 전달을 위한 약간의 지연)
+        self.create_timer(1.0, self._execute_system_shutdown)
+
+        return response
+
+    def _stop_robot(self):
+        """로봇 속도를 0으로 강제 정지"""
+        for _ in range(5):
+            self.cmd_vel_pub.publish(Twist())
+    
+    def _execute_system_shutdown(self):
+        """sudo shutdown -h now 명령 실행 및 상세 실패 원인 로깅"""
+        self.get_logger().error("⚠️ [SHUTDOWN] Executing 'sudo -n shutdown -h now'...")
+        try:
+            result = subprocess.run(
+                ["sudo", "-n", "shutdown", "-h", "now"],
+                capture_output=True,
+                text=True,
+                timeout=5.0
+            )
+            if result.returncode != 0:
+                stderr_msg = result.stderr.strip() or result.stdout.strip() or "Unknown error"
+                self.get_logger().error(
+                    f"❌ [SHUTDOWN FAILED] returncode={result.returncode}, error: '{stderr_msg}'"
+                )
+                if "password" in stderr_msg.lower() or result.returncode == 1:
+                    self.get_logger().error(
+                        "💡 [TIP] sudo 비밀번호 권한이 필요합니다. 터틀봇 계정에 NOPASSWD 권한을 설정하세요. (/etc/sudoers.d/ros_shutdown)"
+                    )
+            else:
+                self.get_logger().info("✅ [SHUTDOWN] System shutdown command issued successfully.")
+        except Exception as e:
+            self.get_logger().error(f"❌ [SHUTDOWN EXCEPTION] Failed to execute shutdown command: {e}")
+
 
     def _on_reset_to_standby(self, request, response):
         self.get_logger().warn("⚠️ [FORCE RESET] 로봇 상태를 STANDBY로 강제 초기화합니다.")
@@ -180,21 +249,34 @@ class RobotStateManager(Node):
         previous, current = self.fsm.dispatch(event)
         self.get_logger().info(f"[STATE] {previous.name} -> {current.name}")
         self._publish_state()
-        self.on_enter_state(current)
+        self.on_enter_state(current, previous)
 
     def _publish_state(self):
         self.state_publisher.publish_status()
 
-    def on_enter_state(self, state):
-        self.get_logger().info(f"[ENTER] {state.name}")
+    def on_enter_state(self, state, previous_state=None):
+        self.get_logger().info(f"[ENTER] {state.name} (from {previous_state.name if previous_state else 'NONE'})")
 
         match state:
             case RobotState.PATROL:
-                self.call_start_patrol()
+                if previous_state == RobotState.REMOTE_CONTROL:
+                    self.call_resume_patrol()
+                else:
+                    self.call_start_patrol()
+
+            case RobotState.REMOTE_CONTROL:
+                if previous_state == RobotState.PATROL:
+                    self.call_stop_patrol()
+                else:
+                    self._cancel_current_task()
 
             case RobotState.RETURN_HOME:
                 self._cancel_current_task()
                 self.call_start_docking()
+
+            case RobotState.EMERGENCY_STOP:
+                self._cancel_current_task()
+                self._stop_robot()
 
     def call_start_patrol(self):
         self.get_logger().info("Calling /start_patrol service...")
@@ -216,6 +298,18 @@ class RobotStateManager(Node):
             self.get_logger().info(f"/start_patrol response = {response.success}")
         except Exception as e:
             self.get_logger().error(str(e))
+
+    def call_stop_patrol(self):
+        self.get_logger().info("Calling /stop_patrol service to pause patrol...")
+        if self.stop_patrol_client.wait_for_service(timeout_sec=0.5):
+            req = Trigger.Request()
+            self.stop_patrol_client.call_async(req)
+
+    def call_resume_patrol(self):
+        self.get_logger().info("Calling /resume_patrol service to resume patrol...")
+        if self.resume_patrol_client.wait_for_service(timeout_sec=0.5):
+            req = Trigger.Request()
+            self.resume_patrol_client.call_async(req)
 
     def call_start_docking(self):
         self.get_logger().info("Calling /start_docking service...")
