@@ -16,7 +16,8 @@ from rclpy.callback_groups import ReentrantCallbackGroup
 
 from std_srvs.srv import Trigger
 from geometry_msgs.msg import Twist
-from team_ros_interfaces.srv import DispatchEvent, GetWaypoints, SetRemoteControl, SetInitialPose
+from rcl_interfaces.msg import Parameter, ParameterValue, ParameterType
+from team_ros_interfaces.srv import DispatchEvent, GetWaypoints, SetRemoteControl, SetInitialPose, StartPatrol
 from team_ros_interfaces.msg import RobotStatus
 
 try:
@@ -71,7 +72,12 @@ class GuiInterfaceManager(Node):
 
     def _set_gui_api_service(self):
 
-        self.create_service(Trigger, "/gui/start_patrol", lambda req, res: self._dispatch_event_handler(req, res, 'START_PATROL', "순찰 시작"), callback_group=self.cb_group)
+        self.create_service(
+            StartPatrol,
+            "/gui/start_patrol",
+            self._start_patrol_handler,
+            callback_group=self.cb_group
+        )
         self.create_service(Trigger, "/gui/cancel_patrol", lambda req, res: self._dispatch_event_handler(req, res, 'CANCEL_PATROL', "순찰 취소"), callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/return_home", lambda req, res: self._dispatch_event_handler(req, res, 'ADMIN_RETURN_HOME', "강제 복귀"), callback_group=self.cb_group)
         self.create_service(Trigger, "/gui/stop_patrol", self._stop_patrol_handler, callback_group=self.cb_group)
@@ -116,8 +122,21 @@ class GuiInterfaceManager(Node):
     def _robot_status_callback(self, msg: RobotStatus):
         self.current_robot_state = msg.state
 
-    def _dispatch_event_handler(self, request, response, event_name, command_name):
-        """FSM 이벤트를 발생시키는 공용 핸들러"""
+    def _start_patrol_handler(self, request, response):
+        """GUI 순찰 시작 핸들러 (StartPatrol.srv 사용: route_id 전달 및 FSM 이벤트 발송)"""
+        route_id = request.route_id.strip() if request.route_id and request.route_id.strip() else "Traj1"
+        self.get_logger().info(f"GUI 순찰 시작 요청 수신 -> route_id: '{route_id}'")
+
+        param = Parameter(
+            name='route_id',
+            value=ParameterValue(type=ParameterType.PARAMETER_STRING, string_value=route_id)
+        )
+        return self._dispatch_event_handler(
+            request, response, 'START_PATROL', f"순찰 시작 (route_id: {route_id})", parameters=[param]
+        )
+
+    def _dispatch_event_handler(self, request, response, event_name, command_name, parameters=None):
+        """FSM 이벤트를 발생시키는 공용 핸들러 (선택적 rcl_interfaces/Parameter[] 전달 지원)"""
         self.get_logger().info(f"GUI 명령 '{command_name}' 수신 -> FSM 이벤트 '{event_name}' 발송")
 
         if not self.dispatch_event_client.wait_for_service(timeout_sec=1.0):
@@ -135,6 +154,8 @@ class GuiInterfaceManager(Node):
 
         req = DispatchEvent.Request()
         req.event_name = event_name
+        if parameters:
+            req.parameters = parameters
 
         # 비동기로 서비스를 호출하고, GUI에는 즉시 응답을 보냅니다. (UX 향상)
         self.dispatch_event_client.call_async(req)
