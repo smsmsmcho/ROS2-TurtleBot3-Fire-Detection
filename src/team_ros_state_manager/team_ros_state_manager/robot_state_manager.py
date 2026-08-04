@@ -208,6 +208,14 @@ class RobotStateManager(Node):
                 response.message = err_msg
                 return response
 
+            # 동반된 파라미터(request.parameters)가 있는 경우 노드 파라미터 적용
+            if hasattr(request, 'parameters') and request.parameters:
+                for param in request.parameters:
+                    if param.name == 'route_id' and param.value.string_value:
+                        route_val = param.value.string_value
+                        self.set_parameters([rclpy.parameter.Parameter('route_id', value=route_val)])
+                        self.get_logger().info(f"DispatchEvent 서비스로 전달된 파라미터 적용 완료: route_id='{route_val}'")
+
             # 유효하면 이벤트 처리
             self._receive_event(event)
             response.success = True

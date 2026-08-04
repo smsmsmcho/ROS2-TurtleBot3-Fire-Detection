@@ -6,11 +6,11 @@ team_ros_bringup - 순찰 및 상태 제어 대화형 CLI 도구
 import rclpy
 from rclpy.node import Node
 from std_srvs.srv import Trigger
+from rcl_interfaces.msg import Parameter, ParameterValue, ParameterType
 from team_ros_interfaces.srv import StartPatrol, SetInitialPose, DispatchEvent
 
 
 class TestCLI(Node):
-
     def __init__(self):
         super().__init__('test_cli')
         self.start_patrol_client = self.create_client(StartPatrol, '/start_patrol')
@@ -135,9 +135,16 @@ class TestCLI(Node):
         if res:
             print(f'🚫 [취소/초기화 응답] success={res.success}, message="{res.message}"')
 
-    def send_debug_event(self, event_name='START_PATROL'):
+    def send_debug_event(self, event_name='START_PATROL', route_id=None):
         req = DispatchEvent.Request()
         req.event_name = event_name
+        if route_id:
+            param = Parameter(
+                name='route_id',
+                value=ParameterValue(type=ParameterType.PARAMETER_STRING, string_value=route_id)
+            )
+            req.parameters = [param]
+
         if not self.dispatch_event_client.wait_for_service(timeout_sec=1.0):
             print(f'❌ /dispatch_event 서비스를 찾을 수 없습니다. ({event_name})')
             return
@@ -145,7 +152,14 @@ class TestCLI(Node):
         rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
         res = future.result()
         if res:
-            print(f'⚡ [FSM 이벤트 발송 ({event_name}) 응답] success={res.success}, message="{res.message}"')
+            info_str = f' (route_id: {route_id})' if route_id else ''
+            print(f'⚡ [FSM 이벤트 발송 ({event_name}{info_str}) 응답] success={res.success}, message="{res.message}"')
+
+    def prompt_start_patrol_event(self):
+        print('\n----------------------------------------')
+        route_input = input('▶ 순찰 경로 ID 입력 (예: Traj1, Traj2 / 엔터 누를 시 기본값 사용): ').strip()
+        route_id = route_input if route_input else None
+        self.send_debug_event('START_PATROL', route_id=route_id)
 
 
 MENU_OPTIONS = [
@@ -155,7 +169,7 @@ MENU_OPTIONS = [
     {"key": "3", "label": "순찰 재개 (/resume_patrol)", "action": lambda cli: cli.send_resume()},
     {"key": "4", "label": "순찰 취소 (/cancel_patrol)", "action": lambda cli: cli.send_cancel()},
     {"key": "5", "label": "FSM BOOT_COMPLETED (부팅 완료)", "action": lambda cli: cli.send_debug_event('BOOT_COMPLETED')},
-    {"key": "6", "label": "FSM START_PATROL (순찰 시작)", "action": lambda cli: cli.send_debug_event('START_PATROL')},
+    {"key": "6", "label": "FSM START_PATROL (순찰 시작 - 경로ID 입력 가능)", "action": lambda cli: cli.prompt_start_patrol_event()},
     {"key": "7", "label": "전체 도킹 시나리오 시작 (Nav2 대기점이동 + 시각도킹, /start_docking)", "action": lambda cli: cli.send_start_docking()},
     {"key": "v", "label": "ArUco 시각 도킹 단독 시작 (Nav2/AMCL/지도 생략, /start_visual_docking)", "action": lambda cli: cli.send_start_visual_docking()},
     {"key": "8", "label": "FSM BATTERY_LOW (배터리 부족 이벤트)", "action": lambda cli: cli.send_debug_event('BATTERY_LOW')},
