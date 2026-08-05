@@ -1,4 +1,5 @@
 import subprocess
+import time
 import rclpy
 from rclpy.node import Node
 from .states import RobotState
@@ -303,9 +304,13 @@ class RobotStateManager(Node):
     def _start_patrol_response(self, future):
         try:
             response = future.result()
-            self.get_logger().info(f"/start_patrol response = {response.success}")
+            self.get_logger().info(f"/start_patrol response = {response.success}, message: '{response.message}'")
+            if not response.success:
+                self.get_logger().error(f"❌ [/start_patrol 실패] {response.message} -> 시스템 오류(ERROR) 상태로 전이합니다.")
+                self._dispatch_event(Event.SYSTEM_ERROR)
         except Exception as e:
-            self.get_logger().error(str(e))
+            self.get_logger().error(f"❌ [/start_patrol 예외] {e} -> 시스템 오류(ERROR) 상태로 전이합니다.")
+            self._dispatch_event(Event.SYSTEM_ERROR)
 
     def call_stop_patrol(self):
         self.get_logger().info("Calling /stop_patrol service to pause patrol...")
@@ -340,10 +345,17 @@ class RobotStateManager(Node):
         self.get_logger().info("Calling cancellation services to stop active tasks...")
         if self.cancel_patrol_client.wait_for_service(timeout_sec=0.5):
             req = Trigger.Request()
-            self.cancel_patrol_client.call_async(req)
+            fut = self.cancel_patrol_client.call_async(req)
+            start_t = time.time()
+            while not fut.done() and (time.time() - start_t < 1.0):
+                time.sleep(0.05)
+
         if self.cancel_docking_client.wait_for_service(timeout_sec=0.5):
             req = Trigger.Request()
-            self.cancel_docking_client.call_async(req)
+            fut = self.cancel_docking_client.call_async(req)
+            start_t = time.time()
+            while not fut.done() and (time.time() - start_t < 1.0):
+                time.sleep(0.05)
 
 
 def main(args=None):

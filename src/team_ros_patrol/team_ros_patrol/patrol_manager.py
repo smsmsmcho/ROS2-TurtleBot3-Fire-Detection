@@ -41,6 +41,7 @@ class PatrolManager(Node):
         self.state = PatrolState.IDLE
         self._patrol_thread = None
         self._stop_requested = False
+        self._initial_pose_needed = True
 
         # 통신 인터페이스 설정 (navigation_manager 서비스 클라이언트 활용)
         self._set_service()
@@ -50,6 +51,9 @@ class PatrolManager(Node):
         )
         self.nav_client = self.create_client(
             NavigateToWaypoint, "/navigate_to_waypoint", callback_group=self.cb_group
+        )
+        self.cancel_nav_client = self.create_client(
+            Trigger, "/cancel_navigation", callback_group=self.cb_group
         )
 
         # 주기적 상태 발행 타이머 (1.0초 간격)
@@ -95,20 +99,28 @@ class PatrolManager(Node):
             PatrolState.FAILED,
         ]:
             response.success = False
-            response.message = f"시작 불가 상태: {self.state.name}"
+            response.message = f"시작 불가 상태: 현재 로봇이 주행/활동 중입니다 (상태: {self.state.name})"
+            self.get_logger().warn(response.message)
             return response
 
         if not self.route.load_route(request.route_id):
             response.success = False
-            response.message = f"경로 로드 실패: {request.route_id}"
+            response.message = f"경로 로드 실패: '{request.route_id}' (등록된 경로: Traj1, Traj2 등)"
+            self.get_logger().error(response.message)
             return response
 
+        self._initial_pose_needed = True
         self._set_state(PatrolState.MOVING)
         self._start_patrol_thread()
-        
+
         response.success = True
         response.message = f"순찰 시작 성공 (경로: {request.route_id})"
         return response
+
+    def _cancel_current_navigation(self):
+        if self.cancel_nav_client.wait_for_service(timeout_sec=0.5):
+            self.get_logger().info("NavigationManager에 현재 진행 중인 주행 취소(/cancel_navigation) 요청 전송...")
+            self.cancel_nav_client.call_async(Trigger.Request())
 
     def handle_stop_patrol(self, request, response) -> Trigger.Response:
         if self.state in [PatrolState.IDLE, PatrolState.PAUSED]:
@@ -117,6 +129,7 @@ class PatrolManager(Node):
             return response
 
         self._stop_requested = True
+        self._cancel_current_navigation()
         self._set_state(PatrolState.PAUSED)
         response.success = True
         response.message = f"순찰 중단됨 (인덱스 {self.route.current_index})"
@@ -130,13 +143,19 @@ class PatrolManager(Node):
 
         self._set_state(PatrolState.MOVING)
         self._start_patrol_thread()
-        
+
         response.success = True
         response.message = f"인덱스 {self.route.current_index} 번 지점부터 재개 완료."
         return response
 
     def handle_cancel_patrol(self, request, response) -> Trigger.Response:
+        self.get_logger().info("===> [SERVICE CALL] /cancel_patrol 수신 -> 순찰 취소 및 IDLE 초기화 진행")
         self._stop_requested = True
+        self._cancel_current_navigation()
+        if self._patrol_thread is not None and self._patrol_thread.is_alive():
+            self._patrol_thread.join(timeout=1.0)
+        self._stop_requested = False
+        self._initial_pose_needed = True
         self.route.reset()
         self._set_state(PatrolState.IDLE, event=PatrolEvent.PATROL_CANCELLED)
         response.success = True
@@ -165,19 +184,24 @@ class PatrolManager(Node):
             return
 
         req = SetInitialPose.Request()
-        req.x = x
-        req.y = y
-        req.yaw = yaw
-        req.frame_id = frame_id
+        req.x = float(x)
+        req.y = float(y)
+        req.yaw = float(yaw)
+        req.frame_id = str(frame_id or "map")
         self.get_logger().info(f"AMCL 위치 설정 서비스 요청 전송: x={x:.3f}, y={y:.3f}, yaw={yaw:.3f}")
-        
+
         fut = self.set_initial_pose_client.call_async(req)
         while not fut.done():
             if self._stop_requested:
                 return
             time.sleep(0.05)
 
-        self.get_logger().info("AMCL 위치 설정 서비스 응답 수신 완료!")
+        res = fut.result()
+        if res and res.success:
+            self.get_logger().info("AMCL 위치 설정 서비스 응답 수신 완료!")
+        else:
+            msg = res.message if res else "응답 없음"
+            self.get_logger().warn(f"AMCL 위치 설정 실패: {msg}")
 
     def _run_patrol_scenario(self):
         """순찰 시나리오 직관적인 순차 실행"""
@@ -186,11 +210,15 @@ class PatrolManager(Node):
                 f"[PATROL_START] 시나리오 개시: 경로ID='{self.route.route_id}', 총 {self.route.total_count}개 지점"
             )
 
-            # 1. AMCL 초기 위치 보정 요청
-            if self.route.initial_pose:
+            # 1. AMCL 초기 위치 보정 요청 (신규 순찰 시작 시 1회만 실행)
+            if self._initial_pose_needed and self.route.initial_pose:
                 init_p = self.route.initial_pose
+                self.get_logger().info(f"신규 순찰 개시: AMCL 초기 위치 설정 중... (x={init_p.x}, y={init_p.y})")
                 self._request_set_initial_pose(init_p.x, init_p.y, init_p.yaw, self.route.frame_id)
+                self._initial_pose_needed = False
                 time.sleep(1.0)
+            else:
+                self.get_logger().info(f"순찰 재개 (지점 Index {self.route.current_index}): 현재 AMCL 위치 유지하며 계속 주행")
 
             # 2. 순차적 경유지 이동 루프
             while not self._stop_requested:
@@ -207,12 +235,15 @@ class PatrolManager(Node):
                 # navigation_manager 노드를 통해 주행 수행 (계층 분리)
                 move_success = self._move_to_waypoint(wp)
 
+                # 주행 함수(_move_to_waypoint)가 반환된 직후, stop 요청이 있었는지 즉시 확인합니다.
+                # 이것이 '실제 주행 실패'와 '사용자 요청에 의한 중단'을 구분하는 핵심입니다.
                 if self._stop_requested:
                     break
 
                 if not move_success:
                     self.get_logger().error(f"[PATROL] 지점 '{wp.id}' 이동 실패 -> FAILED 전환")
                     self._set_state(PatrolState.FAILED, event=PatrolEvent.NAVIGATION_FAILED)
+                    # 실제 실패이므로 시나리오 스레드를 완전히 종료합니다.
                     return
 
                 # 도착 후 대기 태스크
@@ -261,8 +292,10 @@ class PatrolManager(Node):
         fut = self.nav_client.call_async(req)
 
         while not fut.done():
-            if self._stop_requested:
-                return False
+            # 서비스 응답이 올 때까지 대기합니다.
+            # /stop_patrol이 호출되면 _cancel_current_navigation()에 의해 이 future가 외부에서 취소되고,
+            # fut.done()이 True가 되어 루프가 자연스럽게 종료됩니다.
+            # 따라서 이 루프 안에서 _stop_requested를 검사할 필요가 없습니다.
             time.sleep(0.05)
 
         res = fut.result()
