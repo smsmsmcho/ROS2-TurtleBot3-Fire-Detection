@@ -253,6 +253,15 @@ class GuiInterfaceManager(Node):
     def _init_amcl_pose_handler(self, request, response):
         """원클릭 AMCL 초기 위치 설정 (YAML의 initial_pose 또는 기본 홈 위치 사용)"""
         self.get_logger().info("GUI 원클릭 AMCL 초기 위치 설정 요청 수신 -> /gui/init_amcl_pose")
+
+        # [안전장치] 로봇이 순찰/도킹 등 활동 중일 때는 초기 위치 설정을 방지합니다.
+        safe_states = ['STANDBY', 'IDLE', 'CHARGING', 'ERROR', '', 'BOOT', 'UNKNOWN']
+        if self.current_robot_state not in safe_states:
+            response.success = False
+            response.message = f"초기 위치 설정 불가: 로봇이 현재 활동 중입니다 (상태: {self.current_robot_state})."
+            self.get_logger().warn(response.message)
+            return response
+
         if not self.set_initial_pose_client.wait_for_service(timeout_sec=1.0):
             response.success = False
             response.message = "Navigation(/set_initial_pose) 서비스에 연결할 수 없습니다."
