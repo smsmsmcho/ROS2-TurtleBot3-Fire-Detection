@@ -29,6 +29,7 @@ setup(
         'console_scripts': [
             'arduino_sensor_node = team_ros_safety.arduino_sensor_node:main',
             'environment_safety_monitor = team_ros_safety.environment_safety_monitor:main',
+            "network_safety_monitor = team_ros_safety.network_safety_monitor:main",
         ],
     },
 )
