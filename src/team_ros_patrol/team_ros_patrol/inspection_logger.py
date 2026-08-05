@@ -21,10 +21,10 @@ class InspectionLogger:
                 writer.writerow([
                     "datetime",
                     "waypoint",
-                    "temperature",
-                    "humidity",
+                    round("temperature",1),
+                    round("humidity",1),
                     "flame",
-                    #"image"
+                    "image"
                 ])
 
     def save(
@@ -33,7 +33,7 @@ class InspectionLogger:
         temperature,
         humidity,
         flame,
-        #image
+        image
     ):
 
         now = datetime.now()
@@ -48,5 +48,5 @@ class InspectionLogger:
                 temperature,
                 humidity,
                 flame,
-                #image
+                image
             ])
