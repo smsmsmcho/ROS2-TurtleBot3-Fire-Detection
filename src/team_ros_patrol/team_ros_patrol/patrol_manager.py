@@ -362,7 +362,7 @@ class PatrolManager(Node):
 
         filepath = self.image_save_dir / filename
         image = cv2.flip(self.latest_image, -1)
-        success = cv2.imwrite(str(filepath), self.latest_image)
+        success = cv2.imwrite(str(filepath),image)
 
         if not success:
 
