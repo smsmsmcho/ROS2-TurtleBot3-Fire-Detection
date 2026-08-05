@@ -111,14 +111,25 @@ class HmiManager(Node):
                 text="순찰 대기 상태입니다.", sound_id="standby"
             )
 
-        # STATE_MOVING (1): 순찰 시작 (IDLE -> MOVING 전이 순간 1회 발동)
-        elif current_state == PatrolStatus.STATE_MOVING and self._last_state == PatrolStatus.STATE_IDLE:
-            route_info = msg.route_id or "지정된 경로"
-            self.get_logger().info(f"[HMI] 순찰 시작 피드백 작동! (경로: {route_info})")
+        # STATE_MOVING (1): 순찰 시작, 재개, 또는 다음 경유지 이동
+        elif current_state == PatrolStatus.STATE_MOVING and self._last_state != PatrolStatus.STATE_MOVING:
             self._set_led_color("BLUE_FLASH")
-            self._speak_with_effect(
-                text=f"{route_info} 순찰을 시작합니다.", sound_id="start"
-            )
+            if self._last_state == PatrolStatus.STATE_PAUSED:
+                # 순찰 재개
+                self.get_logger().info("[HMI] 순찰 재개 피드백 작동!")
+                self._speak_with_effect(
+                    text="순찰을 재개합니다.", sound_id="resume"
+                )
+            elif self._last_state == PatrolStatus.STATE_EXECUTING_TASK:
+                # 경유지 태스크 완료 후 다음 경유지로 계속 이동하는 경우 (음성 멘트 생략)
+                self.get_logger().info("[HMI] 다음 경유지로 이동 중 (음성 멘트 생략)")
+            else:  # IDLE, COMPLETED, FAILED 등 순찰 최초 시작하는 경우
+                # 순찰 시작
+                route_info = msg.route_id or "지정된 경로"
+                self.get_logger().info(f"[HMI] 순찰 시작 피드백 작동! (경로: {route_info})")
+                self._speak_with_effect(
+                    text=f"{route_info} 순찰을 시작합니다.", sound_id="start"
+                )
 
         # STATE_EXECUTING_TASK (2): 경유지 도착 태스크 수행 중
         elif current_state == PatrolStatus.STATE_EXECUTING_TASK:
@@ -130,6 +141,14 @@ class HmiManager(Node):
                     text=f"{wp_name} 경유지에 도착했습니다.", sound_id="waypoint"
                 )
                 self._last_waypoint_id = current_wp
+
+        # STATE_PAUSED (3): 순찰 일시정지
+        elif current_state == PatrolStatus.STATE_PAUSED and self._last_state != PatrolStatus.STATE_PAUSED:
+            self.get_logger().info("[HMI] 순찰 일시정지 피드백 작동!")
+            self._set_led_color("YELLOW_ON")
+            self._speak_with_effect(
+                text="순찰이 일시정지되었습니다.", sound_id="pause"
+            )
 
         # STATE_COMPLETED (4): 순찰 완수
         elif current_state == PatrolStatus.STATE_COMPLETED and self._last_state != PatrolStatus.STATE_COMPLETED:
@@ -184,7 +203,7 @@ class HmiManager(Node):
             self._set_led_color("RED_BLINK")
             self._speak_with_effect(
                 text="비상 버튼이 눌렸습니다.", sound_id="warning"
-            )      
+            )
         elif cmd == "FIRE":
             self._set_led_color("RED_BLINK")
             self._speak_with_effect(
