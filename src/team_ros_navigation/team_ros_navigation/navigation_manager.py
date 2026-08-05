@@ -57,6 +57,12 @@ class NavigationManager(Node):
         # 현재 진행 중인 Nav2 목표 핸들
         self._goal_handle: ClientGoalHandle | None = None
 
+        # 시작 지점 좌표 관련 노드 파라미터 선언 (기본값 설정)
+        self.declare_parameter('start_x', 0.0)
+        self.declare_parameter('start_y', 0.0)
+        self.declare_parameter('start_yaw', 0.0)
+        self.declare_parameter('start_frame_id', 'map')
+
         # 서비스 서버 생성
         self.create_service(
             NavigateToWaypoint, '/navigate_to_waypoint', self.handle_navigate_to_waypoint, callback_group=self.cb_group
@@ -67,6 +73,11 @@ class NavigationManager(Node):
         # <<< 핵심: 주행 취소 서비스 >>>
         self.create_service(
             Trigger, '/cancel_navigation', self.handle_cancel_navigation, callback_group=self.cb_group
+        )
+
+        # 시작 지점 이동 서비스 추가
+        self.create_service(
+            Trigger, '/navigate_to_start', self.handle_navigate_to_start, callback_group=self.cb_group
         )
 
         self.get_logger().info("NavigationManager 노드가 시작되었습니다.")
@@ -102,22 +113,20 @@ class NavigationManager(Node):
         response.message = f"AMCL 초기 위치(x:{request.x}, y:{request.y}) 발행 완료"
         return response
 
-    def handle_navigate_to_waypoint(self, request: NavigateToWaypoint.Request, response: NavigateToWaypoint.Response):
-        """/navigate_to_waypoint 서비스 핸들러: Nav2로 목표 지점 전송 및 결과 대기"""
+    def _send_nav_goal(self, x: float, y: float, yaw: float, frame_id: str = "map") -> tuple[bool, str]:
+        """Nav2 Action Server로 목표 좌표를 전달하고 결과를 대기하는 공통 헬퍼 메서드"""
         if not self._nav_action_client.wait_for_server(timeout_sec=5.0):
             self.get_logger().error("Nav2 액션 서버('navigate_to_pose')를 찾을 수 없습니다.")
-            response.success = False
-            response.message = "Nav2 action server not available"
-            return response
+            return False, "Nav2 action server not available"
 
-        frame_id = request.frame_id or "map"
-        qx, qy, qz, qw = euler_to_quaternion(request.yaw)
+        target_frame = frame_id or "map"
+        qx, qy, qz, qw = euler_to_quaternion(yaw)
 
         goal_pose = PoseStamped()
-        goal_pose.header.frame_id = frame_id
+        goal_pose.header.frame_id = target_frame
         goal_pose.header.stamp = self.get_clock().now().to_msg()
-        goal_pose.pose.position.x = float(request.x)
-        goal_pose.pose.position.y = float(request.y)
+        goal_pose.pose.position.x = float(x)
+        goal_pose.pose.position.y = float(y)
         goal_pose.pose.position.z = 0.0
         goal_pose.pose.orientation.x = qx
         goal_pose.pose.orientation.y = qy
@@ -127,10 +136,9 @@ class NavigationManager(Node):
         goal_msg = NavigateToPose.Goal()
         goal_msg.pose = goal_pose
 
-        # Nav2 라이프사이클 활성화 시간을 고려하여 최대 5회 재시도 (각 시도 간 1.0초 대기)
         self._goal_handle = None
         for attempt in range(5):
-            self.get_logger().info(f"Nav2 목표 발송 (시도 {attempt + 1}/5): (x={request.x:.2f}, y={request.y:.2f})")
+            self.get_logger().info(f"Nav2 목표 발송 (시도 {attempt + 1}/5): (x={x:.2f}, y={y:.2f})")
             send_goal_future = self._nav_action_client.send_goal_async(goal_msg)
 
             while not send_goal_future.done():
@@ -146,10 +154,8 @@ class NavigationManager(Node):
 
         if not self._goal_handle or not self._goal_handle.accepted:
             self.get_logger().error("Nav2 목표가 최종 거부되었습니다.")
-            response.success = False
-            response.message = "Goal rejected by Nav2"
             self._goal_handle = None
-            return response
+            return False, "Goal rejected by Nav2"
 
         self.get_logger().info("Nav2 목표가 수락되었습니다. 주행 완료 및 결과 대기 중...")
         get_result_future = self._goal_handle.get_result_async()
@@ -158,20 +164,39 @@ class NavigationManager(Node):
 
         status = get_result_future.result().status
 
+        self._goal_handle = None
+
         if status == GoalStatus.STATUS_SUCCEEDED:
             self.get_logger().info("목표 지점 도착 성공!")
-            response.success = True
-            response.message = "Goal reached successfully"
+            return True, "Goal reached successfully"
         elif status == GoalStatus.STATUS_CANCELED:
             self.get_logger().info("외부 요청에 의해 주행이 취소되었습니다.")
-            response.success = False
-            response.message = "Navigation was canceled"
+            return False, "Navigation was canceled"
         else:
             self.get_logger().warn(f"목표 지점 이동 실패 (상태: {status})")
-            response.success = False
-            response.message = f"Navigation failed with status: {status}"
+            return False, f"Navigation failed with status: {status}"
 
-        self._goal_handle = None
+    def handle_navigate_to_waypoint(self, request: NavigateToWaypoint.Request, response: NavigateToWaypoint.Response):
+        """/navigate_to_waypoint 서비스 핸들러: Nav2로 목표 지점 전송 및 결과 대기"""
+        success, message = self._send_nav_goal(request.x, request.y, request.yaw, request.frame_id)
+        response.success = success
+        response.message = message
+        return response
+
+    def handle_navigate_to_start(self, request: Trigger.Request, response: Trigger.Response):
+        """/navigate_to_start 서비스 핸들러: 노드 파라미터로 설정된 시작 지점으로 복귀 주행"""
+        self.get_logger().info("시작 지점으로 자율주행 복귀 시작")
+        
+        start_x = float(self.get_parameter('start_x').value)
+        start_y = float(self.get_parameter('start_y').value)
+        start_yaw = float(self.get_parameter('start_yaw').value)
+        start_frame = str(self.get_parameter('start_frame_id').value or "map")
+
+        self.get_logger().info(f"시작 위치 좌표: x={start_x}, y={start_y}, yaw={start_yaw}, frame_id={start_frame}")
+        success, message = self._send_nav_goal(start_x, start_y, start_yaw, start_frame)
+        
+        response.success = success
+        response.message = message
         return response
 
     def handle_cancel_navigation(self, request: Trigger.Request, response: Trigger.Response):

@@ -73,6 +73,28 @@ def generate_launch_description():
         }]
     )
 
+    # team_ros_patrol의 ros_project_waypoints.yaml에서 initial_pose 읽어와서 시작 위치 파라미터로 주입
+    start_x = -1.804
+    start_y = -0.293
+    start_yaw = -0.009
+    start_frame_id = 'map'
+
+    try:
+        import yaml
+        pkg_team_ros_patrol = get_package_share_directory('team_ros_patrol')
+        waypoints_file = os.path.join(pkg_team_ros_patrol, 'waypoints', 'ros_project_waypoints.yaml')
+        if os.path.exists(waypoints_file):
+            with open(waypoints_file, 'r', encoding='utf-8') as f:
+                data = yaml.safe_load(f)
+                if isinstance(data, dict):
+                    init_pose = data.get('initial_pose', {})
+                    start_x = float(init_pose.get('x', start_x))
+                    start_y = float(init_pose.get('y', start_y))
+                    start_yaw = float(init_pose.get('yaw', start_yaw))
+                    start_frame_id = str(data.get('frame_id', start_frame_id))
+    except Exception:
+        pass
+
     # 실제 내비게이션 관리 노드 (use_mock이 false일 때 실행)
     navigation_manager_node = Node(
         condition=UnlessCondition(use_mock),
@@ -84,6 +106,10 @@ def generate_launch_description():
             'use_sim_time': use_sim_time,
             'autostart': autostart,
             'map': map_yaml,
+            'start_x': start_x,
+            'start_y': start_y,
+            'start_yaw': start_yaw,
+            'start_frame_id': start_frame_id,
         }]
     )
 

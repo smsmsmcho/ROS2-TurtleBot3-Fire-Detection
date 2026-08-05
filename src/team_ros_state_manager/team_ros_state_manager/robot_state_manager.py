@@ -13,7 +13,7 @@ from team_ros_interfaces.srv import (
     StartPatrol, DispatchEvent
 )
 from team_ros_interfaces.msg import PatrolStatus
-from std_msgs.msg import String, Bool
+from std_msgs.msg import String, Bool, Empty
 
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from geometry_msgs.msg import Twist
@@ -51,7 +51,7 @@ class RobotStateManager(Node):
         self._boot_timer = self.create_timer(0.5, self._on_boot_completed)
 
 
-        # Emergency Stop 서비스 등록 (/emergency_stop 및 /e_stop 호환 등록)
+        # Emergency Stop 서비스
         self.create_service(
             Trigger,
             "/emergency_stop",
@@ -60,6 +60,7 @@ class RobotStateManager(Node):
 
         # 긴급 정지 속도 제어 퍼블리셔 (/cmd_vel)
         self.cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel", 10)
+
 
     def _on_boot_completed(self):
         if hasattr(self, '_boot_timer') and self._boot_timer:
@@ -76,6 +77,8 @@ class RobotStateManager(Node):
         self.cancel_patrol_client = self.create_client(Trigger, "/cancel_patrol")
         self.start_docking_client = self.create_client(Trigger, "/start_docking")
         self.cancel_docking_client = self.create_client(Trigger, "/cancel_docking")
+        # 시작점 이동 서비스 클라이언트 등록
+        self.nav_to_start_client = self.create_client(Trigger, "/navigate_to_start")
 
     def _set_publisher(self):
         # robot_state_publisher 모듈 인스턴스화 (상태 및 하드웨어 헬스 체크 퍼블리시)
@@ -286,6 +289,10 @@ class RobotStateManager(Node):
             case RobotState.EMERGENCY_STOP:
                 self._cancel_current_task()
                 self._stop_robot()
+            
+            case RobotState.RETURN_START:
+                self._cancel_current_task()
+                self.call_return_start()
 
     def call_start_patrol(self):
         self.get_logger().info("Calling /start_patrol service...")
@@ -356,6 +363,17 @@ class RobotStateManager(Node):
             start_t = time.time()
             while not fut.done() and (time.time() - start_t < 1.0):
                 time.sleep(0.05)
+
+
+    
+    def call_return_start(self):
+        """navigation_manager에 시작점 자율주행 복귀 요청"""
+        self.get_logger().info("시작점으로 자율주행 복귀를 요청합니다...")
+        if not self.nav_to_start_client.wait_for_service(timeout_sec=2.0):
+            self.get_logger().error("❌ /navigate_to_start 서비스를 찾을 수 없습니다.")
+            return
+        req = Trigger.Request()
+        self.nav_to_start_client.call_async(req)
 
 
 def main(args=None):
