@@ -11,7 +11,7 @@ class ArduinoSensorNode(Node):
     def __init__(self):
         super().__init__("arduino_sensor_node")
 
-        self.declare_parameter("port", "/dev/ttyACM0")
+        self.declare_parameter("port", "/dev/tb3_sensor")
         self.declare_parameter("baudrate", 115200)
         self.declare_parameter("read_period", 0.01)
 

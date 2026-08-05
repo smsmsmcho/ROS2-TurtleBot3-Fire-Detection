@@ -10,9 +10,15 @@ team_ros_patrol - Patrol Manager Node
 import time
 import threading
 import rclpy
+import cv2
 from rclpy.node import Node
 from std_srvs.srv import Trigger
 from rclpy.executors import MultiThreadedExecutor
+from std_msgs.msg import Bool, Float32
+from pathlib import Path
+from datetime import datetime
+from sensor_msgs.msg import Image
+from cv_bridge import CvBridge
 
 from team_ros_interfaces.srv import StartPatrol, SetInitialPose, NavigateToWaypoint
 from team_ros_interfaces.msg import PatrolStatus
@@ -23,6 +29,7 @@ from .waypoint_task_processor import WaypointTaskProcessor
 
 
 from rclpy.callback_groups import ReentrantCallbackGroup
+from .inspection_logger import InspectionLogger
 
 
 class PatrolManager(Node):
@@ -33,6 +40,7 @@ class PatrolManager(Node):
 
         self.cb_group = ReentrantCallbackGroup()
         self.route = PatrolRoute()
+        self.logger = InspectionLogger()
         self.task_processor = WaypointTaskProcessor(
             capture_callback=self._request_capture_image,
             logger_callback=self.get_logger().info,
@@ -42,13 +50,28 @@ class PatrolManager(Node):
         self._patrol_thread = None
         self._stop_requested = False
         self._initial_pose_needed = True
+        self.current_temperature = 0.0
+        self.current_humidity = 0.0
+        self.current_flame = False
+        self.bridge = CvBridge()
+        self.latest_image = None
+        self.image_save_dir = Path("inspection_logs/images")
+        self.image_save_dir.mkdir(parents=True, exist_ok=True)
 
         # 통신 인터페이스 설정 (navigation_manager 서비스 클라이언트 활용)
         self._set_service()
         self.status_pub = self.create_publisher(PatrolStatus, "/patrol_status", 10)
+        self.create_subscription(Bool, "/sensor/flame", self._flame_callback, 10)
+        self.create_subscription(Float32, "/sensor/temperature", self._temperature_callback, 10)
+        self.create_subscription(Float32, "/sensor/humidity", self._humidity_callback, 10)
+        self.create_subscription(Image,"/camera/image_raw",self._image_callback,10)
+
+
         self.set_initial_pose_client = self.create_client(
             SetInitialPose, "/set_initial_pose", callback_group=self.cb_group
         )
+
+
         self.nav_client = self.create_client(
             NavigateToWaypoint, "/navigate_to_waypoint", callback_group=self.cb_group
         )
@@ -87,6 +110,24 @@ class PatrolManager(Node):
         self.state = new_state
         self.get_logger().info(f"[PATROL_STATE] {previous_state.name} -> {new_state.name}")
         self._publish_status(event)
+
+    def _temperature_callback(self,msg):
+        self.current_temperature = msg.data
+
+    def _humidity_callback(self,msg):
+        self.current_humidity = msg.data
+        
+    def _flame_callback(self,msg):
+        self.current_flame = msg.data
+
+    def _image_callback(self, msg):
+        try:
+            self.latest_image = self.bridge.imgmsg_to_cv2(
+                msg,
+                desired_encoding="bgr8"
+            )
+        except Exception as e:
+            self.get_logger().error(f"이미지 변환 실패: {e}")
 
     # =============================================================
     # Service Handlers
@@ -250,6 +291,8 @@ class PatrolManager(Node):
                 self._set_state(PatrolState.EXECUTING_TASK)
                 wait_sec = getattr(wp, 'task_param', 1.0)
                 self.get_logger().info(f"[TaskProcessor] Waypoint '{wp.id}' 도착: {wait_sec:.1f}초 대기 중...")
+                self._save_waypoint_log()
+                
 
                 sleep_steps = int(wait_sec / 0.1)
                 stopped_during_wait = False
@@ -307,6 +350,56 @@ class PatrolManager(Node):
         self.get_logger().warn(f"Waypoint '{wp.id}' 이동 실패: {msg}")
         return False
 
+    def _capture_waypoint_image(self, waypoint_id):
+
+        if self.latest_image is None:
+
+            self.get_logger().warn("저장할 이미지가 없습니다.")
+
+            return ""
+
+        filename = f"{waypoint_id}_{datetime.now():%Y%m%d_%H%M%S}.jpg"
+
+        filepath = self.image_save_dir / filename
+        image = cv2.flip(self.latest_image, -1)
+        success = cv2.imwrite(str(filepath), self.latest_image)
+
+        if not success:
+
+            self.get_logger().error("이미지 저장 실패")
+
+            return ""
+
+        self.get_logger().info(f"사진 저장 완료: {filepath}")
+
+        return str(filepath)
+
+    def _save_waypoint_log(self):
+
+        wp = self.route.current_waypoint()
+
+        if wp is None:
+            return
+
+        image = self._capture_waypoint_image(wp.id)
+
+        self.logger.save(
+
+            waypoint=wp.id,
+
+            temperature=round(self.current_temperature,1),
+
+            humidity=round(self.current_humidity,1),
+
+            flame=self.current_flame,
+
+            image=image
+        )
+
+        self.get_logger().info(
+            f"{wp.id} inspection saved."
+        )
+
     def _publish_status(self, event: PatrolEvent = PatrolEvent.NONE):
         try:
             msg = PatrolStatus()
@@ -322,6 +415,8 @@ class PatrolManager(Node):
             self.status_pub.publish(msg)
         except Exception as e:
             self.get_logger().error(f"상태 토픽 발행 중 오류: {e}")
+
+
 
 
 def main(args=None):

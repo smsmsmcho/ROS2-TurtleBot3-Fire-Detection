@@ -18,7 +18,7 @@ def generate_launch_description():
     )
     declare_port = DeclareLaunchArgument(
         "port",
-        default_value="/dev/ttyACM0",
+        default_value="/dev/tb3_sensor",
         description="Arduino serial port",
     )
     declare_baudrate = DeclareLaunchArgument(
