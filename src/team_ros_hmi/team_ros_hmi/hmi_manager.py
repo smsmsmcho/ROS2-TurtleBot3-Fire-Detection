@@ -12,7 +12,7 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String
 
-from team_ros_interfaces.msg import PatrolStatus, AudioCommand
+from team_ros_interfaces.msg import PatrolStatus, AudioCommand, RobotStatus
 
 
 class HmiManager(Node):
@@ -25,6 +25,7 @@ class HmiManager(Node):
         self.declare_parameter("sound_enabled", True)
         self._sound_enabled = self.get_parameter("sound_enabled").value
         self._last_state = -1
+        self._last_robot_state = ""
         self._last_waypoint_id = ""
 
         # Private Publisher 생성
@@ -34,6 +35,9 @@ class HmiManager(Node):
         # Private Subscription 생성
         self.create_subscription(
             PatrolStatus, "/patrol_status", self._on_patrol_status, 10
+        )
+        self.create_subscription(
+            RobotStatus, "/robot_status", self._on_robot_status, 10
         )
         self.create_subscription(
             String, "/hmi/command", self._on_hmi_command, 10
@@ -103,8 +107,18 @@ class HmiManager(Node):
         current_state = msg.state
         current_wp = msg.current_waypoint_id
 
-        # STATE_IDLE (0): 순찰 대기 중 (STANDBY) 1회 발동
-        if current_state == PatrolStatus.STATE_IDLE and self._last_state != PatrolStatus.STATE_IDLE:
+        # 0. EVENT_PATROL_CANCELLED (4): 순찰 취소 이벤트가 전달된 경우
+        if msg.event == 4 or msg.event == getattr(PatrolStatus, 'EVENT_PATROL_CANCELLED', 4):
+            self.get_logger().info("[HMI] 순찰 취소 피드백 작동!")
+            self._set_led_color("YELLOW_ON")
+            self._speak_with_effect(
+                text="순찰이 취소되었습니다.", sound_id="pause"
+            )
+            self._last_state = current_state
+            return
+
+        # STATE_IDLE (0): 순찰 대기 중 (STANDBY) 1회 발동 (복귀 주행 중이 아닐 때만)
+        if current_state == PatrolStatus.STATE_IDLE and self._last_state != PatrolStatus.STATE_IDLE and self._last_robot_state != "RETURN_START":
             self.get_logger().info("[HMI] 순찰 대기(STANDBY) 상태 피드백 작동!")
             self._set_led_color("BLUE_ON")
             self._speak_with_effect(
@@ -167,6 +181,30 @@ class HmiManager(Node):
             )
 
         self._last_state = current_state
+
+    def _on_robot_status(self, msg: RobotStatus):
+        """Private Callback: 로봇 전역 FSM 상태 변화 이벤트 수신"""
+        current_state = msg.state
+
+        if current_state == self._last_robot_state:
+            return
+
+        self.get_logger().info(f"[HMI] 전역 로봇 상태 변경 감지: {self._last_robot_state} -> {current_state}")
+
+        if current_state == "RETURN_START":
+            self.get_logger().info("[HMI] 시작점 복귀(RETURN_START) 피드백 작동!")
+            self._set_led_color("YELLOW_BLINK")
+            self._speak_with_effect(
+                text="시작 지점으로 복귀합니다.", sound_id="warning"
+            )
+        elif current_state == "STANDBY" and self._last_robot_state in ["RETURN_START", "RETURN_HOME"]:
+            self.get_logger().info("[HMI] 복귀 완료 후 대기(STANDBY) 피드백 작동!")
+            self._set_led_color("BLUE_ON")
+            self._speak_with_effect(
+                text="대기 지점에 도착하였습니다.", sound_id="standby"
+            )
+
+        self._last_robot_state = current_state
 
     def _on_hmi_command(self, msg: String):
         """Private Callback: /hmi/command 직접 명령 수신"""
