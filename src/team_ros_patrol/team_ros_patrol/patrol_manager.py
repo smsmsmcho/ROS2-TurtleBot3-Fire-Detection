@@ -382,30 +382,32 @@ class PatrolManager(Node):
         return str(filepath)
 
     def _save_waypoint_log(self):
+        try:
+            wp = self.route.current_waypoint()
 
-        wp = self.route.current_waypoint()
+            if wp is None:
+                return
 
-        if wp is None:
-            return
+            image = self._capture_waypoint_image(wp.id)
 
-        image = self._capture_waypoint_image(wp.id)
+            self.logger.save(
 
-        self.logger.save(
+                waypoint=wp.id,
 
-            waypoint=wp.id,
+                temperature=round(self.current_temperature,1),
 
-            temperature=round(self.current_temperature,1),
+                humidity=round(self.current_humidity,1),
 
-            humidity=round(self.current_humidity,1),
+                flame=self.current_flame,
 
-            flame=self.current_flame,
+                image=image
+            )
 
-            image=image
-        )
-
-        self.get_logger().info(
-            f"{wp.id} inspection saved."
-        )
+            self.get_logger().info(
+                f"{wp.id} inspection saved."
+            )
+        except Exception as e:
+            self.get_logger().warn(f"점검 로그 저장 스킵 (하드웨어/센서 미장착 환경): {e}")
 
     def _publish_status(self, event: PatrolEvent = PatrolEvent.NONE):
         try:

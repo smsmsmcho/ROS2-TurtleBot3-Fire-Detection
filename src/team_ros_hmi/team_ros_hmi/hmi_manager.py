@@ -26,6 +26,7 @@ class HmiManager(Node):
         self._sound_enabled = self.get_parameter("sound_enabled").value
         self._last_state = -1
         self._last_robot_state = ""
+        self._last_dock_state = ""
         self._last_waypoint_id = ""
 
         # Private Publisher 생성
@@ -40,10 +41,13 @@ class HmiManager(Node):
             RobotStatus, "/robot_status", self._on_robot_status, 10
         )
         self.create_subscription(
+            String, "/charging_dock/state", self._on_dock_state, 10
+        )
+        self.create_subscription(
             String, "/hmi/command", self._on_hmi_command, 10
         )
 
-        self.get_logger().info("HmiManager 노드가 성공적으로 시작되었습니다. (/audio/command 연동 완료)")
+        self.get_logger().info("HmiManager 노드가 성공적으로 시작되었습니다. (/audio/command 및 /charging_dock/state 연동 완료)")
 
     # =============================================================
     # Private Helper & Callback Methods (완전 캡슐화)
@@ -194,17 +198,40 @@ class HmiManager(Node):
         if current_state == "RETURN_START":
             self.get_logger().info("[HMI] 시작점 복귀(RETURN_START) 피드백 작동!")
             self._set_led_color("YELLOW_BLINK")
-            self._speak_with_effect(
-                text="시작 지점으로 복귀합니다.", sound_id="warning"
-            )
+            self._speak("시작 지점으로 복귀합니다.")
+
+        elif current_state == "RETURN_HOME":
+            self.get_logger().info("[HMI] 충전 지점 이동(RETURN_HOME) 피드백 작동!")
+            self._set_led_color("YELLOW_BLINK")
+            self._speak("충전 지점으로 이동합니다.")
+            
         elif current_state == "STANDBY" and self._last_robot_state in ["RETURN_START", "RETURN_HOME"]:
             self.get_logger().info("[HMI] 복귀 완료 후 대기(STANDBY) 피드백 작동!")
             self._set_led_color("BLUE_ON")
-            self._speak_with_effect(
-                text="대기 지점에 도착하였습니다.", sound_id="standby"
-            )
+            self._speak("대기 지점에 도착하였습니다.")
 
         self._last_robot_state = current_state
+
+    def _on_dock_state(self, msg: String):
+        """Private Callback: /charging_dock/state 정밀 도킹 미시 상태 수신"""
+        dock_state = msg.data
+        if dock_state == self._last_dock_state:
+            return
+
+        self.get_logger().info(f"[HMI] 도킹 상태 변경 감지: '{self._last_dock_state}' -> '{dock_state}'")
+
+        # 도킹 지점 도착 & 정밀 도킹 시작 (SEARCH_MARKER 또는 빠르게 넘어가는 APPROACH_PRE_DOCK 단계 포함)
+        if dock_state in ["SEARCH_MARKER", "APPROACH_PRE_DOCK"] and self._last_dock_state in ["IDLE", "NAVIGATE_TO_WAIT_POINT", ""]:
+            self.get_logger().info("[HMI] 도킹 지점 도착 & 정밀 도킹 시작 피드백 작동!")
+            self._set_led_color("GREEN_FLASH")
+            self._speak("도킹 대기 지점에 도착했습니다. 도킹을 시작합니다.")
+
+        elif dock_state == "DOCKED" and self._last_dock_state != "DOCKED":
+            self.get_logger().info("[HMI] 도킹 완수 피드백 작동!")
+            self._set_led_color("BLUE_RAINBOW")
+            self._speak("도킹이 완료되었습니다. 충전이 시작됩니다.")
+
+        self._last_dock_state = dock_state
 
     def _on_hmi_command(self, msg: String):
         """Private Callback: /hmi/command 직접 명령 수신"""
