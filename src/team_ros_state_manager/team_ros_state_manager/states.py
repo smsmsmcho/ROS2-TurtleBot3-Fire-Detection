@@ -21,6 +21,10 @@ class RobotState(Enum):
     EMERGENCY_STOP = auto()
     # ERROR	복구가 필요한 시스템 오류 상태
     ERROR = auto()
+    # CONNECTION_LOST	네트워크 통신 유실 상태
+    CONNECTION_LOST = auto()
+        
+    RETURN_START = auto()
 
 
 

@@ -1,4 +1,4 @@
-from .transition_table import TRANSITIONS
+from .transition_table import TRANSITIONS, GLOBAL_TRANSITIONS
 from .states import RobotState
 from .events import Event
 
@@ -56,10 +56,13 @@ class RobotStateMachine:
         self.current_state = RobotState.STARTUP
 
     def get_next_state(self, event: Event):
+        if (self.current_state, event) in TRANSITIONS:
+            return TRANSITIONS[(self.current_state, event)]
 
-        return TRANSITIONS.get(
-            (self.current_state, event)
-        )
+        if event in GLOBAL_TRANSITIONS:
+            return GLOBAL_TRANSITIONS[event]
+
+        return None
 
 
     def dispatch(self, event: Event):
