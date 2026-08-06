@@ -373,7 +373,20 @@ class RobotStateManager(Node):
             self.get_logger().error("❌ /navigate_to_start 서비스를 찾을 수 없습니다.")
             return
         req = Trigger.Request()
-        self.nav_to_start_client.call_async(req)
+        fut = self.nav_to_start_client.call_async(req)
+        fut.add_done_callback(self._return_start_response)
+
+    def _return_start_response(self, future):
+        try:
+            response = future.result()
+            if response and response.success:
+                self.get_logger().info("✅ 시작점 도착 완료! FSM 전이(START_ARRIVED -> STANDBY) 진행")
+                self._dispatch_event(Event.START_ARRIVED)
+            else:
+                msg = response.message if response else "응답 없음"
+                self.get_logger().warn(f"❌ 시작점 복귀 실패: {msg}")
+        except Exception as e:
+            self.get_logger().error(f"❌ 시작점 복귀 예외 발생: {e}")
 
 
 def main(args=None):

@@ -124,10 +124,15 @@ TRANSITIONS = {
         RobotState.PATROL,
         Event.ADMIN_RETURN_HOME,
     ): RobotState.RETURN_HOME,
-    # 순찰 취소 시 대기 상태로 복구
+    # 순찰 취소 시 시작점 복귀 상태로 전이
     (
         RobotState.PATROL,
         Event.CANCEL_PATROL,
+    ): RobotState.RETURN_START,
+    # 시작점 복귀 완료 시 STANDBY로 전이
+    (
+        RobotState.RETURN_START,
+        Event.START_ARRIVED,
     ): RobotState.STANDBY,
     # 원격 제어 요청 시 원격 제어 상태로 전이
     (
