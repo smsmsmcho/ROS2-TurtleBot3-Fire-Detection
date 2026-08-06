@@ -87,6 +87,13 @@ def generate_launch_description():
         ],
     )
 
+    network_safety_monitor = Node(
+        package="team_ros_safety",
+        executable="network_safety_monitor",
+        name="network_safety_monitor",
+        output="screen",
+    )
+    
     ld = LaunchDescription()
     ld.add_action(declare_use_sim_time)
     ld.add_action(declare_use_serial)
@@ -99,5 +106,6 @@ def generate_launch_description():
     ld.add_action(LogInfo(msg=["Launching team_ros_safety. use_serial=", use_serial]))
     ld.add_action(arduino_sensor_node)
     ld.add_action(environment_safety_monitor)
-
+    ld.add_action(network_safety_monitor)
+    
     return ld
