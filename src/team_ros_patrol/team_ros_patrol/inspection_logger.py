@@ -21,8 +21,8 @@ class InspectionLogger:
                 writer.writerow([
                     "datetime",
                     "waypoint",
-                    round("temperature",1),
-                    round("humidity",1),
+                    "temperature",
+                    "humidity",
                     "flame",
                     "image"
                 ])
