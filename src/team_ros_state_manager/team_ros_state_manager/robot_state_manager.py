@@ -134,7 +134,7 @@ class RobotStateManager(Node):
         response.message = "Emergency stop executed. System will shutdown shortly."
 
         # 4. 1.0초 후 시스템 종료 타이머 실행 (응답 전달을 위한 약간의 지연)
-        self.create_timer(1.0, self._execute_system_shutdown)
+        self.create_timer(5.0, self._execute_system_shutdown)
 
         return response
 

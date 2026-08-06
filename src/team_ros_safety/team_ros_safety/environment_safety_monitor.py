@@ -1,6 +1,7 @@
 import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Bool, Float32, Int32, String
+from std_srvs.srv import Trigger
 
 
 
@@ -29,10 +30,14 @@ class EnvironmentSafetyMonitor(Node):
         self.last_alert_key = None
         self.last_led_publish_time = None
 
+
         self.create_subscription(Bool, "/sensor/flame", self._on_flame, 10)
         self.create_subscription(Bool, "/sensor/button", self._on_button, 10)
         self.create_subscription(Float32, "/sensor/temperature", self._on_temperature, 10)
         self.create_subscription(Float32, "/sensor/humidity", self._on_humidity, 10)
+
+        self.stop_patrol_client = self.create_client(Trigger, "/stop_patrol")
+        self.emergency_stop_client = self.create_client(Trigger,"/emergency_stop")
 
         self.hmi_pub = self.create_publisher(String, "/hmi/command", 10)
         self.led_pub = self.create_publisher(String, "/actuator/led", 10)
@@ -64,6 +69,7 @@ class EnvironmentSafetyMonitor(Node):
         self._mark_sensor_seen()
 
     def _evaluate(self):
+
         alert = self._compute_alert()
         if alert is None:
             return
@@ -77,6 +83,12 @@ class EnvironmentSafetyMonitor(Node):
             self._publish_string(self.status_pub, detail)
             if key == "NORMAL":
                 self.get_logger().info(detail)
+            if key =="BUTTON_ALERT":
+                req = Trigger.Request()
+                self.emergency_stop_client.call_async(req)
+            if key =="FIRE":
+                self._request_stop_patrol()
+
             else:
                 self.get_logger().warn(detail)
 
@@ -126,6 +138,7 @@ class EnvironmentSafetyMonitor(Node):
             )
 
         if bool(self.get_parameter("button_triggers_alert").value) and self.button_pressed:
+   
             return (
                 "BUTTON_ALERT",
                 "EMERGENCY",
@@ -189,6 +202,28 @@ class EnvironmentSafetyMonitor(Node):
         temp = "unknown" if self.temperature is None else f"{self.temperature:.1f}C"
         humidity = "unknown" if self.humidity is None else f"{self.humidity:.1f}%"
         return f"Environment normal: temperature={temp}, humidity={humidity}"
+
+
+    def _request_stop_patrol(self):
+        if not self.stop_patrol_client.wait_for_service(timeout_sec=1.0):
+            self.get_logger().error("/stop_patrol 서비스를 찾을 수 없습니다.")
+            return
+
+        req = Trigger.Request()
+        future = self.stop_patrol_client.call_async(req)
+        future.add_done_callback(self._stop_patrol_response)
+
+    def _stop_patrol_response(self, future):
+        try:
+            response = future.result()
+            if response.success:
+                self.get_logger().info("순찰을 정지합니다.")
+            else:
+                self.get_logger().warn(response.message)
+        except Exception as e:
+            self.get_logger().error(f"/stop_patrol 호출 실패: {e}")
+
+    
 
     @staticmethod
     def _publish_string(publisher, value: str):
