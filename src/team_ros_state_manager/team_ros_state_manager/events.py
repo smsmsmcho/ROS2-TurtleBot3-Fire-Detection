@@ -106,3 +106,9 @@ class Event(Enum):
     REMOTE_FINISHED = auto()
     
     CONNECTION_LOST = auto()
+
+    # ===========================
+    # RETURN_START → STANDBY
+    # 시작점 복귀 완료
+    # ===========================
+    START_ARRIVED = auto()
