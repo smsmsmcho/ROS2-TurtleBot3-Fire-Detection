@@ -190,7 +190,14 @@ class PatrolManager(Node):
         return response
 
     def handle_cancel_patrol(self, request, response) -> Trigger.Response:
-        self.get_logger().info("===> [SERVICE CALL] /cancel_patrol 수신 -> 순찰 취소 및 IDLE 초기화 진행")
+        self.get_logger().info("===> [SERVICE CALL] /cancel_patrol 수신")
+
+        if self.state in [PatrolState.IDLE, PatrolState.COMPLETED, PatrolState.FAILED]:
+            response.success = True
+            response.message = f"이미 {self.state.name} 상태이므로 취소 처리를 스킵합니다."
+            self.get_logger().info(response.message)
+            return response
+
         self._stop_requested = True
         self._cancel_current_navigation()
         if self._patrol_thread is not None and self._patrol_thread.is_alive():
