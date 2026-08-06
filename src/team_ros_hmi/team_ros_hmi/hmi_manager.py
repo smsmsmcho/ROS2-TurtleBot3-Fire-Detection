@@ -204,10 +204,15 @@ class HmiManager(Node):
             self._speak_with_effect(
                 text="비상 버튼이 눌렸습니다.", sound_id="warning"
             )
-        elif cmd == "FIRE":
+        elif cmd in ["CONNECTION_LOST", "NETWORK_LOST"]:
             self._set_led_color("RED_BLINK")
             self._speak_with_effect(
-                text="화재가 감지되었습니다! 비상상태입니다.", sound_id="warning"
+                text="경고! 네트워크 연결이 유실되었습니다. 시작점으로 복귀합니다.", sound_id="warning"
+            )
+        elif cmd == "NETWORK_NORMAL":
+            self._set_led_color("BLUE_ON")
+            self._speak_with_effect(
+                text="네트워크 연결이 정상 복구되었습니다.", sound_id="standby"
             )
         elif cmd == "NORMAL":
             self._set_led_color("BLUE_ON")
