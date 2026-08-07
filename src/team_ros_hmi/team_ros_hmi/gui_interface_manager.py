@@ -145,12 +145,18 @@ class GuiInterfaceManager(Node):
             self.get_logger().error(response.message)
             return response
 
-        # 사전 조건 확인 (예: PATROL 중 START_PATROL 방지)
-        if event_name == 'START_PATROL' and self.current_robot_state == 'PATROL':
-            response.success = False
-            response.message = "이미 순찰이 진행 중입니다."
-            self.get_logger().warn(response.message)
-            return response
+        # 사전 조건 확인 (예: START_PATROL 요청 시 로봇 상태 검증)
+        if event_name == 'START_PATROL':
+            if self.current_robot_state == 'PATROL':
+                response.success = False
+                response.message = "이미 순찰이 진행 중입니다."
+                self.get_logger().warn(response.message)
+                return response
+            elif self.current_robot_state in ['STARTUP', 'EMERGENCY_STOP', 'ERROR', 'REMOTE_CONTROL', 'RETURN_HOME', 'ANOMALY_CHECK', 'WAIT_ADMIN']:
+                response.success = False
+                response.message = f"순찰을 시작할 수 없는 로봇 상태입니다 (현재 상태: {self.current_robot_state})."
+                self.get_logger().warn(response.message)
+                return response
 
         req = DispatchEvent.Request()
         req.event_name = event_name
@@ -167,6 +173,12 @@ class GuiInterfaceManager(Node):
     def _stop_patrol_handler(self, request, response):
         """순찰 일시정지 (patrol_manager 직접 호출)"""
         self.get_logger().info("GUI 순찰 일시정지 명령 전달 -> /stop_patrol")
+        if not self.stop_patrol_client.wait_for_service(timeout_sec=1.0):
+            response.success = False
+            response.message = "Patrol Manager(/stop_patrol)에 연결할 수 없습니다."
+            self.get_logger().error(response.message)
+            return response
+
         self.stop_patrol_client.call_async(Trigger.Request())
         response.success = True
         response.message = "순찰 일시정지 명령을 전달했습니다."
@@ -175,6 +187,12 @@ class GuiInterfaceManager(Node):
     def _resume_patrol_handler(self, request, response):
         """순찰 재개 (patrol_manager 직접 호출)"""
         self.get_logger().info("GUI 순찰 재개 명령 전달 -> /resume_patrol")
+        if not self.resume_patrol_client.wait_for_service(timeout_sec=1.0):
+            response.success = False
+            response.message = "Patrol Manager(/resume_patrol)에 연결할 수 없습니다."
+            self.get_logger().error(response.message)
+            return response
+
         self.resume_patrol_client.call_async(Trigger.Request())
         response.success = True
         response.message = "순찰 재개 명령을 전달했습니다."
@@ -254,8 +272,14 @@ class GuiInterfaceManager(Node):
         """원클릭 AMCL 초기 위치 설정 (YAML의 initial_pose 또는 기본 홈 위치 사용)"""
         self.get_logger().info("GUI 원클릭 AMCL 초기 위치 설정 요청 수신 -> /gui/init_amcl_pose")
 
-        # [안전장치] 로봇이 순찰/도킹 등 활동 중일 때는 초기 위치 설정을 방지합니다.
-        safe_states = ['STANDBY', 'IDLE', 'CHARGING', 'ERROR', '', 'BOOT', 'UNKNOWN']
+        # [안전장치] /odom 등 센서 수신 및 부팅 완료(STANDBY) 후 초기 위치 설정을 허용합니다.
+        if self.current_robot_state == 'STARTUP':
+            response.success = False
+            response.message = "초기 위치 설정 불가: 시스템 초기화 중입니다 (상태: STARTUP). 부팅 완료(STANDBY) 후 시도해 주세요."
+            self.get_logger().warn(response.message)
+            return response
+
+        safe_states = ['STANDBY', 'IDLE', 'CHARGING', 'ERROR', '', 'UNKNOWN']
         if self.current_robot_state not in safe_states:
             response.success = False
             response.message = f"초기 위치 설정 불가: 로봇이 현재 활동 중입니다 (상태: {self.current_robot_state})."
