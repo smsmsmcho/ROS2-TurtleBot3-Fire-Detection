@@ -7,18 +7,18 @@ import rclpy
 from rclpy.node import Node
 from std_srvs.srv import Trigger
 from rcl_interfaces.msg import Parameter, ParameterValue, ParameterType
-from team_ros_interfaces.srv import StartPatrol, SetInitialPose, DispatchEvent
+from team_ros_interfaces.srv import StartPatrol, DispatchEvent
 
 
 class TestCLI(Node):
     def __init__(self):
         super().__init__('test_cli')
-        self.start_patrol_client = self.create_client(StartPatrol, '/start_patrol')
-        self.stop_patrol_client = self.create_client(Trigger, '/stop_patrol')
-        self.resume_patrol_client = self.create_client(Trigger, '/resume_patrol')
-        self.cancel_patrol_client = self.create_client(Trigger, '/cancel_patrol')
+        self.start_patrol_client = self.create_client(StartPatrol, '/gui/start_patrol')
+        self.stop_patrol_client = self.create_client(Trigger, '/gui/stop_patrol')
+        self.resume_patrol_client = self.create_client(Trigger, '/gui/resume_patrol')
+        self.cancel_patrol_client = self.create_client(Trigger, '/gui/cancel_patrol')
         self.dispatch_event_client = self.create_client(DispatchEvent, '/dispatch_event')
-        self.set_initial_pose_client = self.create_client(SetInitialPose, '/set_initial_pose')
+        self.init_amcl_pose_client = self.create_client(Trigger, '/gui/init_amcl_pose')
         self.start_docking_client = self.create_client(Trigger, '/start_docking')
         self.start_visual_docking_client = self.create_client(Trigger, '/start_visual_docking')
         self.reset_standby_client = self.create_client(Trigger, '/reset_to_standby')
@@ -72,29 +72,25 @@ class TestCLI(Node):
         if res:
             print(f'⚓ [도킹 시작 응답] success={res.success}, message="{res.message}"')
 
-    def send_initial_pose(self, x=-1.804, y=-0.293, yaw=-0.009):
-        """AMCL 초기 위치 (/set_initial_pose) 퍼블리시 전송"""
-        req = SetInitialPose.Request()
-        req.x = float(x)
-        req.y = float(y)
-        req.yaw = float(yaw)
-        req.frame_id = 'map'
+    def send_initial_pose(self):
+        """/gui/init_amcl_pose 서비스 호출 (AMCL 초기 위치 설정)"""
+        req = Trigger.Request()
 
-        if not self.set_initial_pose_client.wait_for_service(timeout_sec=1.0):
-            print('❌ /set_initial_pose 서비스를 찾을 수 없습니다.')
+        if not self.init_amcl_pose_client.wait_for_service(timeout_sec=1.0):
+            print('❌ /gui/init_amcl_pose 서비스를 찾을 수 없습니다. (gui_interface_manager 노드 실행 필요)')
             return
 
-        future = self.set_initial_pose_client.call_async(req)
+        future = self.init_amcl_pose_client.call_async(req)
         rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
         res = future.result()
         if res:
-            print(f'📍 [초기위치 설정 응답] success={res.success}, message="{res.message}" (x={x}, y={y}, yaw={yaw})')
+            print(f'📍 [초기위치 설정 응답] success={res.success}, message="{res.message}"')
 
     def send_start(self, route_id='Traj1'):
         req = StartPatrol.Request()
         req.route_id = route_id
         if not self.start_patrol_client.wait_for_service(timeout_sec=1.0):
-            print('❌ /start_patrol 서비스를 찾을 수 없습니다.')
+            print('❌ /gui/start_patrol 서비스를 찾을 수 없습니다. (gui_interface_manager 노드 실행 필요)')
             return
         future = self.start_patrol_client.call_async(req)
         rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
@@ -105,7 +101,7 @@ class TestCLI(Node):
     def send_stop(self):
         req = Trigger.Request()
         if not self.stop_patrol_client.wait_for_service(timeout_sec=1.0):
-            print('❌ /stop_patrol 서비스를 찾을 수 없습니다.')
+            print('❌ /gui/stop_patrol 서비스를 찾을 수 없습니다. (gui_interface_manager 노드 실행 필요)')
             return
         future = self.stop_patrol_client.call_async(req)
         rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
@@ -116,7 +112,7 @@ class TestCLI(Node):
     def send_resume(self):
         req = Trigger.Request()
         if not self.resume_patrol_client.wait_for_service(timeout_sec=1.0):
-            print('❌ /resume_patrol 서비스를 찾을 수 없습니다.')
+            print('❌ /gui/resume_patrol 서비스를 찾을 수 없습니다. (gui_interface_manager 노드 실행 필요)')
             return
         future = self.resume_patrol_client.call_async(req)
         rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
@@ -127,7 +123,7 @@ class TestCLI(Node):
     def send_cancel(self):
         req = Trigger.Request()
         if not self.cancel_patrol_client.wait_for_service(timeout_sec=1.0):
-            print('❌ /cancel_patrol 서비스를 찾을 수 없습니다.')
+            print('❌ /gui/cancel_patrol 서비스를 찾을 수 없습니다. (gui_interface_manager 노드 실행 필요)')
             return
         future = self.cancel_patrol_client.call_async(req)
         rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
@@ -158,22 +154,20 @@ class TestCLI(Node):
     def prompt_start_patrol_event(self):
         print('\n----------------------------------------')
         route_input = input('▶ 순찰 경로 ID 입력 (예: Traj1, Traj2 / 엔터 누를 시 기본값 사용): ').strip()
-        route_id = route_input if route_input else None
-        self.send_debug_event('START_PATROL', route_id=route_id)
+        route_id = route_input if route_input else 'Traj1'
+        self.send_start(route_id=route_id)
 
 
 MENU_OPTIONS = [
-    {"key": "0", "label": "AMCL 초기위치 설정 (x=-1.804, y=-0.293, yaw=-0.009)", "action": lambda cli: cli.send_initial_pose(-1.804, -0.293, -0.009)},
-    {"key": "1", "label": "순찰 시작 (/start_patrol)", "action": lambda cli: cli.send_start()},
-    {"key": "2", "label": "순찰 일시정지 (/stop_patrol)", "action": lambda cli: cli.send_stop()},
-    {"key": "3", "label": "순찰 재개 (/resume_patrol)", "action": lambda cli: cli.send_resume()},
-    {"key": "4", "label": "순찰 취소 (/cancel_patrol)", "action": lambda cli: cli.send_cancel()},
-    {"key": "5", "label": "FSM BOOT_COMPLETED (부팅 완료)", "action": lambda cli: cli.send_debug_event('BOOT_COMPLETED')},
-    {"key": "6", "label": "FSM START_PATROL (순찰 시작 - 경로ID 입력 가능)", "action": lambda cli: cli.prompt_start_patrol_event()},
-    {"key": "7", "label": "전체 도킹 시나리오 시작 (Nav2 대기점이동 + 시각도킹, /start_docking)", "action": lambda cli: cli.send_start_docking()},
+    {"key": "0", "label": "AMCL 초기위치 설정 (/gui/init_amcl_pose)", "action": lambda cli: cli.send_initial_pose()},
+    {"key": "1", "label": "순찰 시작 (/gui/start_patrol - 경로ID 입력 가능)", "action": lambda cli: cli.prompt_start_patrol_event()},
+    {"key": "2", "label": "순찰 일시정지 (/gui/stop_patrol)", "action": lambda cli: cli.send_stop()},
+    {"key": "3", "label": "순찰 재개 (/gui/resume_patrol)", "action": lambda cli: cli.send_resume()},
+    {"key": "4", "label": "순찰 취소 (/gui/cancel_patrol)", "action": lambda cli: cli.send_cancel()},
+    {"key": "5", "label": "전체 도킹 시나리오 시작 (Nav2 대기점이동 + 시각도킹, /start_docking)", "action": lambda cli: cli.send_start_docking()},
     {"key": "v", "label": "ArUco 시각 도킹 단독 시작 (Nav2/AMCL/지도 생략, /start_visual_docking)", "action": lambda cli: cli.send_start_visual_docking()},
-    {"key": "8", "label": "FSM BATTERY_LOW (배터리 부족 이벤트)", "action": lambda cli: cli.send_debug_event('BATTERY_LOW')},
-    {"key": "9", "label": "robot_state 강제 STANDBY 리셋 (/reset_to_standby)", "action": lambda cli: cli.send_reset_standby()},
+    {"key": "6", "label": "FSM BATTERY_LOW (배터리 부족 이벤트)", "action": lambda cli: cli.send_debug_event('BATTERY_LOW')},
+    {"key": "7", "label": "robot_state 강제 STANDBY 리셋 (/reset_to_standby)", "action": lambda cli: cli.send_reset_standby()},
     {"key": "m", "label": "사운드 음소거(Mute) ON/OFF 토글 (/audio/toggle_mute)", "action": lambda cli: cli.send_toggle_mute()},
 ]
 

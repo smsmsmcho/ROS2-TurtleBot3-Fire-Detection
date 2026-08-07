@@ -89,6 +89,7 @@ class DockingManager(Node):
         # ----------------------------------------------------------------------
         self.latest_observation: Optional[ArucoObservation] = None
         self.last_marker_time = self.get_clock().now() - Duration(seconds=999.0)
+        self.last_image_time = self.get_clock().now() - Duration(seconds=999.0)
         self.latest_battery: Optional[BatteryState] = None
         self.last_battery_time = self.get_clock().now() - Duration(seconds=999.0)
 
@@ -126,7 +127,9 @@ class DockingManager(Node):
             depth=1,
         )
 
-        self.image_sub = None  # 순찰 중 DDS 대역폭 0% 보장을 위해 초기 IDLE 상태에서는 카메라 미구독
+        self.image_sub = self.create_subscription(
+            CompressedImage, self.image_topic, self.image_callback, sensor_qos
+        )
         self.camera_info_sub = self.create_subscription(
             CameraInfo, self.camera_info_topic, self.camera_info_callback, sensor_qos
         )
@@ -251,8 +254,10 @@ class DockingManager(Node):
 
     def image_callback(self, msg: CompressedImage) -> None:
         """이미지 수신 시 비전 검출 모듈로 처리를 위임하고 관측 결과만 수신"""
-        # IDLE 또는 대기점 주행 중에는 비전 추적 연산 생략
-        if self.state in [DockState.IDLE, DockState.NAVIGATE_TO_WAIT_POINT]:
+        self.last_image_time = self.get_clock().now()
+
+        # IDLE, 대기점 주행, 도킹 완료(DOCKED), 실패(FAILED) 상태에서는 비전 추적 연산 생략 (CPU 부하 0%)
+        if self.state in [DockState.IDLE, DockState.NAVIGATE_TO_WAIT_POINT, DockState.DOCKED, DockState.FAILED]:
             return
 
         try:
@@ -270,6 +275,17 @@ class DockingManager(Node):
         if observation is not None:
             self.latest_observation = observation
             self.last_marker_time = self.get_clock().now()
+        elif corners is not None and len(corners) > 0:
+            if not self.detector.is_camera_info_ready():
+                self.get_logger().info(
+                    '⚠️ [VISION] 마커 감지되었으나 CameraInfo 미준비로 3D 포즈 계산 불가',
+                    throttle_duration_sec=3.0
+                )
+            else:
+                self.get_logger().info(
+                    f'🔍 [VISION] 마커 {len(corners)}개 감지되었으나 타겟 ID({self.target_marker_id})와 불일치',
+                    throttle_duration_sec=3.0
+                )
 
         if self.enable_debug_image:
             debug_frame = self.detector.draw_debug_image(
@@ -518,27 +534,6 @@ class DockingManager(Node):
         self.retry_count += 1
         self.transition_to(DockState.RECOVERY_BACKUP, reason)
 
-    def _subscribe_camera(self) -> None:
-        """시각 도킹 시작 시 카메라 토픽 동적 서브스크라이브"""
-        if self.image_sub is None:
-            sensor_qos = QoSProfile(
-                reliability=ReliabilityPolicy.BEST_EFFORT,
-                durability=DurabilityPolicy.VOLATILE,
-                history=HistoryPolicy.KEEP_LAST,
-                depth=1,
-            )
-            self.image_sub = self.create_subscription(
-                CompressedImage, self.image_topic, self.image_callback, sensor_qos
-            )
-            self.get_logger().info('📷 [DYNAMIC DOCKING] 시각 도킹용 카메라 구독 활성화 (DDS 대역폭 소모 시작)')
-
-    def _unsubscribe_camera(self) -> None:
-        """순찰/대기 중 카메라 구독 해제 (Nav2 TF 지연 0.00ms 보장)"""
-        if self.image_sub is not None:
-            self.destroy_subscription(self.image_sub)
-            self.image_sub = None
-            self.get_logger().info('🛑 [DYNAMIC DOCKING] 카메라 구독 해제 완료 (Nav2 주행 전용 0% 부하 보장)')
-
     def transition_to(self, new_state: DockState, reason: str = '') -> None:
         if self.state == new_state:
             return
@@ -546,12 +541,9 @@ class DockingManager(Node):
         self.state = new_state
         self.state_enter_time = self.get_clock().now()
 
-        # 대기/종료/Nav2 주행 상태 전이 시 속도 제어 멈춤 및 카메라 서브스크립션 해제 (Nav2 부하 0% 보장)
+        # 대기/종료/Nav2 주행 상태 전이 시 속도 제어 멈춤
         if new_state in [DockState.IDLE, DockState.NAVIGATE_TO_WAIT_POINT, DockState.DOCKED, DockState.FAILED]:
             self.publish_stop()
-            self._unsubscribe_camera()
-        elif new_state == DockState.SEARCH_MARKER:
-            self._subscribe_camera()
 
         self.get_logger().info(f'[DOCK_STATE] {old_state.value} -> {new_state.value}. 사유: {reason}')
 
@@ -621,7 +613,7 @@ class DockingManager(Node):
         self.declare_parameter('docked_topic', '/charging_dock/docked')
 
         self.declare_parameter('aruco_dictionary', 'DICT_4X4_50')
-        self.declare_parameter('target_marker_id', 18)
+        self.declare_parameter('target_marker_id', 16)
         self.declare_parameter('marker_size_m', 0.10)
         self.declare_parameter('flip_image', True)
 
