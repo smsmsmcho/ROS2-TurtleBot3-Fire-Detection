@@ -29,6 +29,8 @@ class EnvironmentSafetyMonitor(Node):
         self.last_sensor_time = None
         self.last_alert_key = None
         self.last_led_publish_time = None
+        self.flame_count = 0
+        self.flame_threshold = 5 
 
 
         self.create_subscription(Bool, "/sensor/flame", self._on_flame, 10)
@@ -54,6 +56,10 @@ class EnvironmentSafetyMonitor(Node):
 
     def _on_flame(self, msg):
         self.flame_detected = bool(msg.data)
+        if self.flame_detected:
+            self.flame_count += 1
+        else:
+            self.flame_count = 0
         self._mark_sensor_seen()
 
     def _on_button(self, msg):
@@ -128,7 +134,7 @@ class EnvironmentSafetyMonitor(Node):
                 f"Sensor data timeout: {age:.1f}s since last update",
             )
 
-        if self.flame_detected:
+        if self.flame_count >= self.flame_threshold:
             return (
                 "FIRE",
                 "FIRE",
