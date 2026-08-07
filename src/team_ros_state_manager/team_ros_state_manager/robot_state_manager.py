@@ -86,11 +86,10 @@ class RobotStateManager(Node):
 
     def _set_clients(self):
         self.start_patrol_client = self.create_client(StartPatrol, "/start_patrol")
-        self.stop_patrol_client = self.create_client(Trigger, "/stop_patrol")
-        self.resume_patrol_client = self.create_client(Trigger, "/resume_patrol")
         self.cancel_patrol_client = self.create_client(Trigger, "/cancel_patrol")
         self.start_docking_client = self.create_client(Trigger, "/start_docking")
         self.cancel_docking_client = self.create_client(Trigger, "/cancel_docking")
+
         # 시작점 이동 서비스 클라이언트 등록
         self.nav_to_start_client = self.create_client(Trigger, "/navigate_to_start")
 
@@ -127,6 +126,7 @@ class RobotStateManager(Node):
             self._on_docked_status,
             10,
         )
+
 
         
     def _on_emergency_stop(self, request, response):
@@ -226,14 +226,6 @@ class RobotStateManager(Node):
                 response.message = err_msg
                 return response
 
-            # 동반된 파라미터(request.parameters)가 있는 경우 노드 파라미터 적용
-            if hasattr(request, 'parameters') and request.parameters:
-                for param in request.parameters:
-                    if param.name == 'route_id' and param.value.string_value:
-                        route_val = param.value.string_value
-                        self.set_parameters([rclpy.parameter.Parameter('route_id', value=route_val)])
-                        self.get_logger().info(f"DispatchEvent 서비스로 전달된 파라미터 적용 완료: route_id='{route_val}'")
-
             # 유효하면 이벤트 처리
             self._receive_event(event)
             response.success = True
@@ -259,11 +251,41 @@ class RobotStateManager(Node):
         if msg.low:
             self._receive_event(Event.BATTERY_LOW)
 
+    def _determine_post_remote_state(self, previous_entry_state: RobotState) -> RobotState:
+        """
+        원격 제어 종료(REMOTE_FINISHED) 후 진입할 차기 상태 결정 핸들러 (확장 가능)
+        1. 패트롤 중 원격 제어 진입 -> 순찰 일시 정지 후 원격 종료 시 순찰 재개(PATROL)
+        2. 그 외의 상태 -> STANDBY로 전환
+        """
+        match previous_entry_state:
+            case RobotState.PATROL:
+                return RobotState.PATROL
+            case _:
+                return RobotState.STANDBY
+
     def _receive_event(self, event: Event):
         self._dispatch_event(event)
 
     def _dispatch_event(self, event: Event):
         self.get_logger().info(f"[EVENT] {event.name}")
+
+        # 원격 제어 진입 시 진입 전 상태 기록
+        if event == Event.ADMIN_REMOTE and self.fsm.state != RobotState.REMOTE_CONTROL:
+            self.remote_entry_previous_state = self.fsm.state
+            self.get_logger().info(f"원격 제어 진입 전 상태 기록: {self.remote_entry_previous_state.name}")
+
+        # 원격 제어 종료 시 진입 전 상태에 따라 차기 상태 분기
+        if event == Event.REMOTE_FINISHED and self.fsm.state == RobotState.REMOTE_CONTROL:
+            entry_prev = getattr(self, 'remote_entry_previous_state', RobotState.STANDBY)
+            target_state = self._determine_post_remote_state(entry_prev)
+            self.get_logger().info(f"원격 제어 종료: 진입전 상태={entry_prev.name} -> 전환 상태={target_state.name}")
+            previous = self.fsm.state
+            self.fsm.state = target_state
+            current = target_state
+            self._publish_state()
+            self.on_enter_state(current, previous)
+            return
+
         next_state = self.fsm.get_next_state(event)
 
         if next_state is None:
@@ -285,16 +307,9 @@ class RobotStateManager(Node):
 
         match state:
             case RobotState.PATROL:
-                if previous_state == RobotState.REMOTE_CONTROL:
-                    self.call_resume_patrol()
-                else:
+                # REMOTE_CONTROL에서 돌아온 경우 patrol_manager가 하이브리드 이벤트로 이어서 재개하므로 /start_patrol 재호출 생략
+                if previous_state != RobotState.REMOTE_CONTROL:
                     self.call_start_patrol()
-
-            case RobotState.REMOTE_CONTROL:
-                if previous_state == RobotState.PATROL:
-                    self.call_stop_patrol()
-                else:
-                    self._cancel_current_task()
 
             case RobotState.RETURN_HOME:
                 self._cancel_current_task()
@@ -303,7 +318,7 @@ class RobotStateManager(Node):
             case RobotState.EMERGENCY_STOP:
                 self._cancel_current_task()
                 self._stop_robot()
-            
+
             case RobotState.RETURN_START:
                 self._cancel_current_task()
                 self.call_return_start()
@@ -325,25 +340,9 @@ class RobotStateManager(Node):
     def _start_patrol_response(self, future):
         try:
             response = future.result()
-            self.get_logger().info(f"/start_patrol response = {response.success}, message: '{response.message}'")
-            if not response.success:
-                self.get_logger().error(f"❌ [/start_patrol 실패] {response.message} -> 시스템 오류(ERROR) 상태로 전이합니다.")
-                self._dispatch_event(Event.SYSTEM_ERROR)
+            self.get_logger().info(f"/start_patrol response = {response.success}")
         except Exception as e:
-            self.get_logger().error(f"❌ [/start_patrol 예외] {e} -> 시스템 오류(ERROR) 상태로 전이합니다.")
-            self._dispatch_event(Event.SYSTEM_ERROR)
-
-    def call_stop_patrol(self):
-        self.get_logger().info("Calling /stop_patrol service to pause patrol...")
-        if self.stop_patrol_client.wait_for_service(timeout_sec=0.5):
-            req = Trigger.Request()
-            self.stop_patrol_client.call_async(req)
-
-    def call_resume_patrol(self):
-        self.get_logger().info("Calling /resume_patrol service to resume patrol...")
-        if self.resume_patrol_client.wait_for_service(timeout_sec=0.5):
-            req = Trigger.Request()
-            self.resume_patrol_client.call_async(req)
+            self.get_logger().error(str(e))
 
     def call_start_docking(self):
         self.get_logger().info("Calling /start_docking service...")
@@ -366,20 +365,12 @@ class RobotStateManager(Node):
         self.get_logger().info("Calling cancellation services to stop active tasks...")
         if self.cancel_patrol_client.wait_for_service(timeout_sec=0.5):
             req = Trigger.Request()
-            fut = self.cancel_patrol_client.call_async(req)
-            start_t = time.time()
-            while not fut.done() and (time.time() - start_t < 1.0):
-                time.sleep(0.05)
-
+            self.cancel_patrol_client.call_async(req)
         if self.cancel_docking_client.wait_for_service(timeout_sec=0.5):
             req = Trigger.Request()
-            fut = self.cancel_docking_client.call_async(req)
-            start_t = time.time()
-            while not fut.done() and (time.time() - start_t < 1.0):
-                time.sleep(0.05)
+            self.cancel_docking_client.call_async(req)
 
 
-    
     def call_return_start(self):
         """navigation_manager에 시작점 자율주행 복귀 요청"""
         self.get_logger().info("시작점으로 자율주행 복귀를 요청합니다...")
