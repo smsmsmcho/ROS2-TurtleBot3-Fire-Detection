@@ -190,7 +190,14 @@ class PatrolManager(Node):
         return response
 
     def handle_cancel_patrol(self, request, response) -> Trigger.Response:
-        self.get_logger().info("===> [SERVICE CALL] /cancel_patrol 수신 -> 순찰 취소 및 IDLE 초기화 진행")
+        self.get_logger().info("===> [SERVICE CALL] /cancel_patrol 수신")
+
+        if self.state in [PatrolState.IDLE, PatrolState.COMPLETED, PatrolState.FAILED]:
+            response.success = True
+            response.message = f"이미 {self.state.name} 상태이므로 취소 처리를 스킵합니다."
+            self.get_logger().info(response.message)
+            return response
+
         self._stop_requested = True
         self._cancel_current_navigation()
         if self._patrol_thread is not None and self._patrol_thread.is_alive():
@@ -375,30 +382,32 @@ class PatrolManager(Node):
         return str(filepath)
 
     def _save_waypoint_log(self):
+        try:
+            wp = self.route.current_waypoint()
 
-        wp = self.route.current_waypoint()
+            if wp is None:
+                return
 
-        if wp is None:
-            return
+            image = self._capture_waypoint_image(wp.id)
 
-        image = self._capture_waypoint_image(wp.id)
+            self.logger.save(
 
-        self.logger.save(
+                waypoint=wp.id,
 
-            waypoint=wp.id,
+                temperature=round(self.current_temperature,1),
 
-            temperature=round(self.current_temperature,1),
+                humidity=round(self.current_humidity,1),
 
-            humidity=round(self.current_humidity,1),
+                flame=self.current_flame,
 
-            flame=self.current_flame,
+                image=image
+            )
 
-            image=image
-        )
-
-        self.get_logger().info(
-            f"{wp.id} inspection saved."
-        )
+            self.get_logger().info(
+                f"{wp.id} inspection saved."
+            )
+        except Exception as e:
+            self.get_logger().warn(f"점검 로그 저장 스킵 (하드웨어/센서 미장착 환경): {e}")
 
     def _publish_status(self, event: PatrolEvent = PatrolEvent.NONE):
         try:
