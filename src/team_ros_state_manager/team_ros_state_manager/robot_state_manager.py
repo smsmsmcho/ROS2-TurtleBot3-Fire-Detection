@@ -217,6 +217,14 @@ class RobotStateManager(Node):
         try:
             event = Event[request.event_name]
 
+            # 동반된 파라미터(request.parameters)가 있는 경우 노드 파라미터 적용 (예: route_id)
+            if hasattr(request, 'parameters') and request.parameters:
+                for param in request.parameters:
+                    if param.name == 'route_id' and param.value.string_value:
+                        route_val = param.value.string_value
+                        self.set_parameters([rclpy.parameter.Parameter('route_id', value=route_val)])
+                        self.get_logger().info(f"⚡ DispatchEvent 파라미터 적용: route_id='{route_val}'")
+
             # FSM 상태 전이가 유효한지 확인
             next_state = self.fsm.get_next_state(event)
             if next_state is None:
@@ -320,8 +328,7 @@ class RobotStateManager(Node):
                 self._stop_robot()
 
             case RobotState.RETURN_START:
-                self._cancel_current_task()
-                self.call_return_start()
+                self._cancel_current_task_and_return_start()
 
     def call_start_patrol(self):
         self.get_logger().info("Calling /start_patrol service...")
@@ -370,12 +377,27 @@ class RobotStateManager(Node):
             req = Trigger.Request()
             self.cancel_docking_client.call_async(req)
 
+    def _cancel_current_task_and_return_start(self):
+        """순찰 작업 취소 완료를 비동기로 기다린 후 시작점 자율주행 복귀를 순차적으로 개시"""
+        self.get_logger().info("순찰 작업 취소 완료 후 시작점 자율주행 복귀 순차 진행...")
+        if self.cancel_patrol_client.wait_for_service(timeout_sec=0.5):
+            req = Trigger.Request()
+            fut = self.cancel_patrol_client.call_async(req)
+
+            def _on_cancel_done(f):
+                self.get_logger().info("✅ Patrol cancel 완료 -> 시작점 자율주행 복귀(/navigate_to_start) 개시")
+                self.call_return_start()
+
+            fut.add_done_callback(_on_cancel_done)
+        else:
+            self.call_return_start()
 
     def call_return_start(self):
         """navigation_manager에 시작점 자율주행 복귀 요청"""
         self.get_logger().info("시작점으로 자율주행 복귀를 요청합니다...")
-        if not self.nav_to_start_client.wait_for_service(timeout_sec=2.0):
-            self.get_logger().error("❌ /navigate_to_start 서비스를 찾을 수 없습니다.")
+        if not self.nav_to_start_client.wait_for_service(timeout_sec=1.5):
+            self.get_logger().warn("⚠️ /navigate_to_start 서비스 미제공 환경: 즉시 STANDBY 상태로 복구합니다.")
+            self._dispatch_event(Event.START_ARRIVED)
             return
         req = Trigger.Request()
         fut = self.nav_to_start_client.call_async(req)
@@ -386,12 +408,13 @@ class RobotStateManager(Node):
             response = future.result()
             if response and response.success:
                 self.get_logger().info("✅ 시작점 도착 완료! FSM 전이(START_ARRIVED -> STANDBY) 진행")
-                self._dispatch_event(Event.START_ARRIVED)
             else:
                 msg = response.message if response else "응답 없음"
-                self.get_logger().warn(f"❌ 시작점 복귀 실패: {msg}")
+                self.get_logger().warn(f"❌ 시작점 복귀 실패 ({msg}): FSM 상태를 STANDBY로 복구합니다.")
         except Exception as e:
-            self.get_logger().error(f"❌ 시작점 복귀 예외 발생: {e}")
+            self.get_logger().error(f"❌ 시작점 복귀 예외 발생 ({e}): FSM 상태를 STANDBY로 복구합니다.")
+        finally:
+            self._dispatch_event(Event.START_ARRIVED)
 
 
 def main(args=None):
