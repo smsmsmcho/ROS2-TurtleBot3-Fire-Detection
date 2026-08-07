@@ -40,3 +40,10 @@ string current_waypoint_id       # 현재 Target Waypoint의 고유 ID
 # 4. 진단 및 디버깅 메시지
 # ==========================================
 string detail_message            # 예: "Moving to WP 2", "Executing capture task"
+
+
+#===========================================
+# 5. 온습도 정보
+#===========================================
+float32 temperature
+float32 humidity

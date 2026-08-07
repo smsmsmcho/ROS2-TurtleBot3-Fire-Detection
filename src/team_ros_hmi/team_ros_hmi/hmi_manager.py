@@ -156,7 +156,8 @@ class HmiManager(Node):
                 self.get_logger().info(f"[HMI] 경유지 '{wp_name}' 도착 피드백 작동!")
                 self._set_led_color("GREEN_FLASH")
                 self._speak_with_effect(
-                    text=f"{wp_name} 경유지에 도착했습니다.", sound_id="waypoint"
+                    text=f"{wp_name} 경유지에 도착했습니다." f"현재 온도는 {msg.temperature:.1f}도, "
+                f"습도는 {msg.humidity:.1f}퍼센트입니다.", sound_id="waypoint"
                 )
                 self._last_waypoint_id = current_wp
 

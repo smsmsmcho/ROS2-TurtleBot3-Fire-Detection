@@ -14,11 +14,12 @@ import cv2
 from rclpy.node import Node
 from std_srvs.srv import Trigger
 from rclpy.executors import MultiThreadedExecutor
-from std_msgs.msg import Bool, Float32
+from std_msgs.msg import Bool, Float32, String
 from pathlib import Path
 from datetime import datetime
 from sensor_msgs.msg import Image
 from cv_bridge import CvBridge
+
 
 from team_ros_interfaces.srv import StartPatrol, SetInitialPose, NavigateToWaypoint
 from team_ros_interfaces.msg import PatrolStatus
@@ -65,6 +66,7 @@ class PatrolManager(Node):
         self.create_subscription(Float32, "/sensor/temperature", self._temperature_callback, 10)
         self.create_subscription(Float32, "/sensor/humidity", self._humidity_callback, 10)
         self.create_subscription(Image,"/camera/image_raw",self._image_callback,10)
+        self.tts_pub = self.create_publisher(String,"/tts/text",10)
 
 
         self.set_initial_pose_client = self.create_client(
@@ -298,8 +300,7 @@ class PatrolManager(Node):
                 self._set_state(PatrolState.EXECUTING_TASK)
                 wait_sec = getattr(wp, 'task_param', 1.0)
                 self.get_logger().info(f"[TaskProcessor] Waypoint '{wp.id}' 도착: {wait_sec:.1f}초 대기 중...")
-                self._save_waypoint_log()
-                
+                self._save_waypoint_log()                       
 
                 sleep_steps = int(wait_sec / 0.1)
                 stopped_during_wait = False
@@ -409,6 +410,7 @@ class PatrolManager(Node):
         except Exception as e:
             self.get_logger().warn(f"점검 로그 저장 스킵 (하드웨어/센서 미장착 환경): {e}")
 
+
     def _publish_status(self, event: PatrolEvent = PatrolEvent.NONE):
         try:
             msg = PatrolStatus()
@@ -421,6 +423,8 @@ class PatrolManager(Node):
             wp = self.route.current_waypoint()
             msg.current_waypoint_id = wp.id if wp else ""
             msg.detail_message = f"State: {self.state.name}, Index: {self.route.current_index}"
+            msg.temperature = round(self.current_temperature,1)
+            msg.humidity = round(self.current_humidity,1)
             self.status_pub.publish(msg)
         except Exception as e:
             self.get_logger().error(f"상태 토픽 발행 중 오류: {e}")
