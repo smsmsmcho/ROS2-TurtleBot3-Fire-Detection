@@ -17,6 +17,7 @@ from std_msgs.msg import String, Bool, Empty
 
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from geometry_msgs.msg import Twist
+from .robot_health_checker import RobotHealthChecker
 
 """
 robot_state_manager/
@@ -47,9 +48,11 @@ class RobotStateManager(Node):
         self._set_publisher()
         self._set_subcriptions()
 
-        # 부팅 완료 이벤트 자동으로 발생시켜 STANDBY 상태로 진입
-        self._boot_timer = self.create_timer(0.5, self._on_boot_completed)
-
+        self.health_checker = RobotHealthChecker(self)
+        self._startup_timer = self.create_timer(
+            0.5,
+            self._check_startup_ready
+        )
 
         # Emergency Stop 서비스
         self.create_service(
@@ -62,13 +65,24 @@ class RobotStateManager(Node):
         self.cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel", 10)
 
 
-    def _on_boot_completed(self):
-        if hasattr(self, '_boot_timer') and self._boot_timer:
-            self._boot_timer.cancel()
-            self._boot_timer = None
-        if self.fsm.state.name == "STARTUP":
-            self.get_logger().info("시스템 초기화 완료: STARTUP -> STANDBY 전환")
-            self._dispatch_event(Event.BOOT_COMPLETED)
+    def _check_startup_ready(self):
+
+        if self.fsm.state != RobotState.STARTUP:
+            return
+
+        if not self.health_checker.is_ready():
+            status = self.health_checker.get_status()
+            missing = [k for k, v in status.items() if not v]
+            self.get_logger().info(
+                f"⏳ [STARTUP 대기 중] 하드웨어/토픽 준측 대기 중 (미수신 항목: {', '.join(missing)})",
+                throttle_duration_sec=3.0
+            )
+            return
+
+        self._startup_timer.cancel()
+
+        self.get_logger().info("시스템 초기화 완료: STARTUP -> STANDBY 전환")
+        self._dispatch_event(Event.BOOT_COMPLETED)
 
     def _set_clients(self):
         self.start_patrol_client = self.create_client(StartPatrol, "/start_patrol")
