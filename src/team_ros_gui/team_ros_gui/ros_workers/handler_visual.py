@@ -18,33 +18,34 @@ class VisualHandler:
         self.aruco_params = aruco.DetectorParameters_create()
 
     def detect_aruco(self, frame):
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        
-        corners, ids, rejected = aruco.detectMarkers(
-            gray, 
-            self.aruco_dict, 
-            parameters=self.aruco_params
-        )
-
-        if ids is not None:
-            aruco.drawDetectedMarkers(frame, corners, ids)
-
-            for i, marker_id in enumerate(ids.flatten()):
-                marker_corners = corners[i][0]
-                
-                
-                center_x = float(np.mean(marker_corners[:, 0]))
-                center_y = float(np.mean(marker_corners[:, 1]))
-                    
-                pixel_width_1 = np.linalg.norm(marker_corners[0] - marker_corners[1])
-                pixel_width_2 = np.linalg.norm(marker_corners[2] - marker_corners[3])
-                pixel_width = float((pixel_width_1 + pixel_width_2) / 2.0)
-                    
-                cv2.circle(frame, (int(center_x), int(center_y)), 5, (0, 0, 255), -1)
-                    
-                info_text = f"ID: {marker_id} / W: {int(pixel_width)}px"
-                cv2.putText(frame, info_text, (int(center_x) - 50, int(center_y) - 15), 
-                            cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+        # --- 아루코 마커 인식 로직 주석 처리 ---
+        # gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        # 
+        # corners, ids, rejected = aruco.detectMarkers(
+        #     gray, 
+        #     self.aruco_dict, 
+        #     parameters=self.aruco_params
+        # )
+        # 
+        # if ids is not None:
+        #     aruco.drawDetectedMarkers(frame, corners, ids)
+        # 
+        #     for i, marker_id in enumerate(ids.flatten()):
+        #         marker_corners = corners[i][0]
+        #         
+        #         center_x = float(np.mean(marker_corners[:, 0]))
+        #         center_y = float(np.mean(marker_corners[:, 1]))
+        #             
+        #         pixel_width_1 = np.linalg.norm(marker_corners[0] - marker_corners[1])
+        #         pixel_width_2 = np.linalg.norm(marker_corners[2] - marker_corners[3])
+        #         pixel_width = float((pixel_width_1 + pixel_width_2) / 2.0)
+        #             
+        #         cv2.circle(frame, (int(center_x), int(center_y)), 5, (0, 0, 255), -1)
+        #             
+        #         info_text = f"ID: {marker_id} / W: {int(pixel_width)}px"
+        #         cv2.putText(frame, info_text, (int(center_x) - 50, int(center_y) - 15), 
+        #                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+        # ---------------------------------------
             
         return frame
 
@@ -58,7 +59,8 @@ class VisualHandler:
         try:
             frame = cv_image
             frame = cv2.flip(frame, 0)
-            frame = self.detect_aruco(frame)
+
+            # frame = self.detect_aruco(frame)
 
             frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             height, width, channel = frame_rgb.shape
