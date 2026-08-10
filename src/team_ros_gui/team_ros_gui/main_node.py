@@ -11,7 +11,7 @@ import yaml
 from std_msgs.msg import String, Int32, Bool, Float32
 from sensor_msgs.msg import CompressedImage, BatteryState
 
-from team_ros_interfaces.msg import AudioCommand, PatrolStatus, RobotStatus
+from team_ros_interfaces.msg import PatrolStatus, RobotStatus
 from team_ros_interfaces.srv import StartPatrol, SetInitialPose, GetWaypoints, SetRemoteControl
 from std_srvs.srv import Trigger
 from geometry_msgs.msg import Twist
@@ -46,6 +46,8 @@ class MainROSNode(Node):
         self.last_fire_detected_time = time.time()
         self.last_robot_state = ""
         self.last_patrol_log = ""
+        self.fire_detect_count = 0
+        self.current_progress = 0
 
 
         self.sensor_error_logged = False
@@ -66,7 +68,6 @@ class MainROSNode(Node):
         self.connection_timer.timeout.connect(self.check_connection_timeout)
         self.connection_timer.start(1000)
 
-        self.audio_pub = self.create_publisher(AudioCommand, '/audio/command', 10)
         self.estop_pub = self.create_publisher(Bool, '/estop', 10)
         self.led_pub = self.create_publisher(Int32, '/cmd/led_color', 10)
         self.cmd_vel_pub = self.create_publisher(Twist, '/gui/cmd_vel', 10)
@@ -74,8 +75,10 @@ class MainROSNode(Node):
         self.start_patrol_client = self.create_client(StartPatrol, '/gui/start_patrol')
         self.set_initial_pose_client = self.create_client(Trigger, '/gui/init_amcl_pose')
         self.cli_get_waypoints = self.create_client(GetWaypoints, '/gui/get_waypoints')
-        self.stop_patrol_client = self.create_client(Trigger, '/gui/stop_patrol')
+        #self.stop_patrol_client = self.create_client(Trigger, '/gui/stop_patrol')
         self.remote_srv_client = self.create_client(SetRemoteControl, '/gui/set_remote_control')
+        self.resume_patrol_client = self.create_client(Trigger, '/gui/resume_patrol')
+        self.emergency_stop_client = self.create_client(Trigger, 'gui/emergency_stop')
 
         self.sensor_watchdog = self.create_timer(1.0, self.check_sensors_alive)
              
@@ -98,6 +101,14 @@ class MainROSNode(Node):
 
         self.ui.btn_clear_fire.clicked.connect(self.handle_fire_cleared)
 
+    def handle_remote_mode_toggle(self, checked):
+        if checked:
+            self.logging_handler.append_log("[안내] 원격 조종 모드 ON 요청 신호를 전송합니다.")
+        else:
+            self.logging_handler.append_log("[안내] 원격 조종 모드 OFF 요청 신호를 전송합니다.")
+
+        self.request_remote_control(checked)
+
     def request_remote_control(self, enable: bool):
         if not self.remote_srv_client.wait_for_service(timeout_sec=1.0):
             self.get_logger().error('원격 제어 서비스를 찾을 수 없습니다.')
@@ -118,7 +129,6 @@ class MainROSNode(Node):
                 self.get_logger().error(f'원격 제어 변경 실패: {response.message}')
         except Exception as e:
             self.get_logger().error(f'서비스 호출 예외: {e}')
-
 
     def publish_cmd_vel(self, linear_x: float, angular_z: float):
         msg = Twist()
@@ -167,17 +177,25 @@ class MainROSNode(Node):
             self.logging_handler.append_log(f"[순찰] {msg.detail_message}")
             self.last_patrol_log = msg.detail_message  
 
+
+        if msg.state == 4:
+            self.current_progress = 100
+            self.status_handler.update_progress(100)
+            return
+
         if msg.total_waypoints > 0:
             adjusted_index = max(0, msg.current_waypoint_index - 1)
-            
             calculated_progress = int((adjusted_index / msg.total_waypoints) * 100)
             
-            if msg.state == 4: 
-                calculated_progress = 100
-                
-            self.status_handler.update_progress(calculated_progress)
+            if calculated_progress == 0 and msg.current_waypoint_index <= 1:
+                self.current_progress = 0
+            elif calculated_progress > self.current_progress:
+
+                self.current_progress = calculated_progress
+            
+            self.status_handler.update_progress(self.current_progress)
         else:
-            self.status_handler.update_progress(0)
+            pass
 
     def handle_set_initial_pose(self):
         if not self.set_initial_pose_client.service_is_ready():
@@ -189,13 +207,13 @@ class MainROSNode(Node):
         future.add_done_callback(self.set_initial_pose_callback)
         
         self.logging_handler.append_log("[명령] AMCL 초기화 요청을 보냅니다...")
-        self.publish_tts_command("초기 위치를 설정합니다.", volume=1.0, repeat=1)
 
     def set_initial_pose_callback(self, future):
         try:
             response = future.result()
             if response.success:
                 self.logging_handler.append_log("[완료] 로봇의 AMCL 초기화가 완료되었습니다.")
+                self.status_handler.update_led_color("green")
             else:
                 self.logging_handler.append_log(f"[실패] 초기화 실패: {response.message}") #로봇과 통신은 되나 실패
         except Exception as e:
@@ -216,10 +234,12 @@ class MainROSNode(Node):
         req.route_id = path_type
                 
         self.logging_handler.append_log(f"[명령] 로봇에 순찰 시작 요청 중... (경로: {path_type})")
-        self.publish_tts_command("순찰 임무를 시작합니다.", volume=1.0, repeat=1)
 
         future = self.start_patrol_client.call_async(req)
         future.add_done_callback(self.start_mission_callback)
+
+        self.current_progress = 0
+        self.status_handler.update_progress(0)
 
     def start_mission_callback(self, future):
         try:
@@ -227,6 +247,7 @@ class MainROSNode(Node):
 
             if response.success: 
                 self.logging_handler.append_log(f"[완료] 로봇이 {self.ui.cb_path.currentText()} 경로로 주행을 시작했습니다!")
+                self.status_handler.update_led_color("blue")
             else:
                 self.logging_handler.append_log(f"[실패] 로봇이 순찰 시작을 거부했습니다. 이유: {response.message}") # 에러 메시지도 띄워주면 좋습니다!
         except Exception as e:
@@ -234,30 +255,28 @@ class MainROSNode(Node):
 
     def handle_estop(self):
 
-        if not self.stop_patrol_client.service_is_ready():
-            self.logging_handler.append_log("[에러] 순찰 정지 노드가 응답하지 않습니다!")
+        if not self.emergency_stop_client.service_is_ready():
+            self.logging_handler.append_log("[에러] 비상 정지(E-STOP) 서비스가 응답하지 않습니다!")
             return
 
         req = Trigger.Request() 
-        future = self.stop_patrol_client.call_async(req)
-        future.add_done_callback(self.stop_patrol_callback)
+        future = self.emergency_stop_client.call_async(req)
+        future.add_done_callback(self.emergency_stop_callback)
 
 
         self.status_handler.update_led_color("red")
         self.logging_handler.append_log("[긴급] 비상 정지(E-STOP) 버튼 눌림! 순찰 강제 정지!")
-        self.publish_tts_command("비상 정지", volume=1.0, repeat=2)
         QTimer.singleShot(3000, lambda: self.status_handler.update_led_color("gray"))
 
-
-    def stop_patrol_callback(self, future):
+    def emergency_stop_callback(self, future):
         try:
             response = future.result()
             if response.success: 
-                self.logging_handler.append_log("[완료] 로봇이 성공적으로 주행을 정지했습니다.")
+                self.logging_handler.append_log("[완료] 로봇이 성공적으로 비상 정지(E-STOP) 되었습니다.")
             else:
-                self.logging_handler.append_log(f"[실패] 정지 실패: {response.message}")
+                self.logging_handler.append_log(f"[실패] 비상 정지 실패: {response.message}")
         except Exception as e:
-            self.logging_handler.append_log(f"[오류] 정지 명령 실패: {str(e)}")
+            self.logging_handler.append_log(f"[오류] 비상 정지 명령 전달 중 통신 에러: {str(e)}")
 
     def spin_ros(self):
         rclpy.spin_once(self, timeout_sec=0)
@@ -265,14 +284,6 @@ class MainROSNode(Node):
     def check_connection_timeout(self):
         if hasattr(self, 'status_handler'):
             self.status_handler.check_heartbeat()
-
-    def publish_tts_command(self, text, volume=1.0, repeat=1):
-        msg = AudioCommand()
-        msg.type = AudioCommand.TYPE_TTS
-        msg.text = text
-        msg.volume = float(volume)
-        msg.repeat = int(repeat)
-        self.audio_pub.publish(msg)
 
     def publish_estop(self, is_stop: bool):
         msg = Bool()
@@ -365,30 +376,6 @@ class MainROSNode(Node):
         self.telemetry_handler.update_battery(self.battery)
         self.status_handler.receive_heartbeat()
 
-    def play_tts(self):
-        if not self.is_audio_running:
-            self.print_log("오디오 수신 노드 최초 원격 실행 중... (잠시 대기)")
-            self.audio_process = QProcess(self)
-            cmd = "bash -ic 'source ~/turtlebot3_ws/install/setup.bash && ros2 run robot_audio_output audio_output_node'"
-            self.audio_process.start("ssh", [ROBOT, cmd])
-            self.is_audio_running = True
-            QTimer.singleShot(3000, self.play_tts)
-            return  
-
-        text = self.input_text.toPlainText().strip()
-        if not text:
-            QMessageBox.warning(self, '입력 오류', '출력할 문장을 입력하세요.')
-            return
-        
-        volume = self.get_volume() 
-        repeat = self.get_repeat()
-
-        self.publish_tts_command(text=text, volume=volume, repeat=repeat)
-        
-        self.label_tts_status.setText("음성 출력 중...")
-        self.print_log(f'[TTS 출력] "{text}"')
-        QTimer.singleShot(2000, lambda: self.label_tts_status.setText("대기 중"))
-
     def robot_status_callback(self, msg):
         if self.last_robot_state != msg.state:
             print(f"[디버그] 상태 로그 수신됨: {msg.state}")
@@ -400,26 +387,49 @@ class MainROSNode(Node):
         current_time = time.strftime("%Y-%m-%d %H:%M:%S")
         self.status_handler.receive_heartbeat()
 
-        if msg.data == True: 
-            if not self.fire_alert_played:
-                self.publish_estop(True)
-                self.logging_handler.append_log("[긴급] 화재 감지! 로봇 주행을 강제 정지합니다.")
-                with open("event_log.txt", "a", encoding="utf-8") as f:
-                    f.write(f"[{current_time}] FIRE_EVENT : 화재 발생\n")
-                self.status_handler.update_led_color("red")
-                self.ui.fire_dialog.show()
-                self.fire_alert_played = True
+        if msg.data == True:
+            self.fire_detect_count += 1
+
+            if self.fire_detect_count >= 5:
+                if not self.fire_alert_played:
+                    self.publish_estop(True)
+                    self.logging_handler.append_log("[긴급] 화재 감지! 로봇 주행을 강제 정지합니다.")
+                    with open("event_log.txt", "a", encoding="utf-8") as f:
+                        f.write(f"[{current_time}] FIRE_EVENT : 화재 발생\n")
+                    self.status_handler.update_led_color("red")
+                    self.ui.fire_dialog.show()
+                    self.fire_alert_played = True
+        else:
+            self.fire_detect_count = 0
 
     def handle_fire_cleared(self):
         self.ui.fire_dialog.hide()
         self.publish_estop(False)
         self.status_handler.update_led_color("gray")
+        if not self.resume_patrol_client.wait_for_service(timeout_sec=1.0):
+            self.logging_handler.append_log("[에러] 순찰 재개 서비스를 찾을 수 없습니다! (/gui/resume_patrol)")
+        else:
+            req = Trigger.Request()
+            future = self.resume_patrol_client.call_async(req)
+            future.add_done_callback(self.resume_patrol_callback)
         self.logging_handler.append_log("[안내] 화재상황 종료. 로봇 주행을 재개합니다")
         
         current_time = time.strftime("%Y-%m-%d %H:%M:%S")
         with open("event_log.txt", "a", encoding="utf-8") as f:
             f.write(f"[{current_time}] FIRE_EVENT_CLEARED : 관리자 확인 완료 및 순찰 재개\n")
         self.fire_alert_played = False
+
+    def resume_patrol_callback(self, future):
+        try:
+            response = future.result()
+            
+            if response.success:
+                self.logging_handler.append_log(f"[완료] 로봇 순찰 재개 성공: {response.message}")
+            else:
+                self.logging_handler.append_log(f"[실패] 로봇 순찰 재개 거부: {response.message}")
+                
+        except Exception as e:
+            self.logging_handler.append_log(f"[오류] 순찰 재개 명령 전달 중 통신 에러: {str(e)}")    
 
 def main(args=None):
     rclpy.init(args=args)
