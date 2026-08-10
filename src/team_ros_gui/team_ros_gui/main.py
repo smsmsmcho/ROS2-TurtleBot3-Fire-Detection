@@ -78,7 +78,7 @@ class MainWindow(QMainWindow):
         status_layout = QGridLayout(self.gb_status) # 바둑판 정렬
 
         self.cb_mission = QComboBox()
-        self.cb_mission.addItems(["대기", "환경 측정 및 화재 감시"])
+        self.cb_mission.addItems(["환경 측정 및 화재 감시"])
         status_layout.addWidget(QLabel("임무 선택 :"), 0, 0)
         status_layout.addWidget(self.cb_mission, 0, 1)
 
@@ -139,10 +139,7 @@ class MainWindow(QMainWindow):
 
         self.btn_estop = QPushButton("비상 정지 (E-STOP)")
         self.btn_estop.setStyleSheet("background-color: #d9534f; color: white; font-weight: bold; height: 35px;")
-        
-        self.btn_estop_release = QPushButton("비상 정지 해제")
-
-        
+                
         control_layout.addWidget(self.btn_estop, 1, 0)
 
 

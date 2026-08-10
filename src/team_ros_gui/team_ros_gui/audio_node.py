@@ -1,6 +1,6 @@
 import rclpy
 from rclpy.node import Node
-from robot_audio_interfaces.msg import AudioCommand
+from team_ros_interfaces.msg import AudioCommand
 import pyttsx3
 import threading
 
@@ -12,21 +12,19 @@ class AudioNode(Node):
         
         self.sub = self.create_subscription(
             AudioCommand, 
-            '/tts_cmd', 
+            '/audio/command', 
             self.tts_callback, 
             10
         )
         
-        # 속도 설정 등 불필요한 부분 제거, 가장 기본 상태로 초기화
         self.engine = pyttsx3.init()
         self.get_logger().info("오디오 노드 준비 완료")
 
     def tts_callback(self, msg):
-        # TYPE_TTS 든 TYPE_TTS_AND_EFFECT 든 모두 반응하도록 수정
+
         if msg.type in [AudioCommand.TYPE_TTS, AudioCommand.TYPE_TTS_AND_EFFECT]:
             self.get_logger().info(f"[음성 출력] {msg.text}")
             
-            # 멈춤(GUI 렉) 방지를 위한 스레드 처리만 유지
             threading.Thread(target=self.speak, args=(msg.text, msg.volume, msg.repeat), daemon=True).start()
 
     def speak(self, text, volume, repeat):
