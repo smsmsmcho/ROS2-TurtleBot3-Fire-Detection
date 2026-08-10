@@ -194,6 +194,7 @@ class DockingManager(Node):
         self.get_logger().info("===> [SERVICE CALL] /cancel_docking 수신")
         self.publish_stop()
         self.transition_to(DockState.IDLE, '도킹 취소 요청 수신')
+        self.publish_docked(False)
 
         response.success = True
         response.message = "도킹 작업이 취소되고 IDLE 상태로 복구되었습니다."

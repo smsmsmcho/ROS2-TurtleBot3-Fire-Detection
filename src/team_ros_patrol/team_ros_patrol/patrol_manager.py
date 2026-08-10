@@ -218,9 +218,9 @@ class PatrolManager(Node):
     def handle_cancel_patrol(self, request, response) -> Trigger.Response:
         self.get_logger().info("===> [SERVICE CALL] /cancel_patrol 수신")
 
-        if self.state in [PatrolState.IDLE, PatrolState.COMPLETED, PatrolState.FAILED]:
+        if self.state == PatrolState.IDLE:
             response.success = True
-            response.message = f"이미 {self.state.name} 상태이므로 취소 처리를 스킵합니다."
+            response.message = "이미 IDLE 상태이므로 취소 처리를 스킵합니다."
             self.get_logger().info(response.message)
             return response
 
