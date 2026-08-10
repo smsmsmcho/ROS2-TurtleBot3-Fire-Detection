@@ -42,6 +42,7 @@ class RobotStateManager(Node):
         # FSM
         self.fsm = RobotStateMachine()
 
+        self.current_route_id = "Traj1"
         self.current_event = None
 
         self._set_clients()
@@ -217,13 +218,14 @@ class RobotStateManager(Node):
         try:
             event = Event[request.event_name]
 
-            # 동반된 파라미터(request.parameters)가 있는 경우 노드 파라미터 적용 (예: route_id)
+            # 동반된 파라미터(request.parameters)가 있는 경우 순찰 경로(route_id) 갱신
             if hasattr(request, 'parameters') and request.parameters:
                 for param in request.parameters:
-                    if param.name == 'route_id' and param.value.string_value:
-                        route_val = param.value.string_value
-                        self.set_parameters([rclpy.parameter.Parameter('route_id', value=route_val)])
-                        self.get_logger().info(f"⚡ DispatchEvent 파라미터 적용: route_id='{route_val}'")
+                    if param.name == 'route_id':
+                        route_val = getattr(param.value, 'string_value', None) or str(getattr(param, 'value', ''))
+                        if route_val and route_val.strip():
+                            self.current_route_id = route_val.strip()
+                            self.get_logger().info(f"⚡ DispatchEvent 순찰 경로 적용: route_id='{self.current_route_id}'")
 
             # FSM 상태 전이가 유효한지 확인
             next_state = self.fsm.get_next_state(event)
@@ -317,7 +319,7 @@ class RobotStateManager(Node):
             case RobotState.PATROL:
                 # REMOTE_CONTROL에서 돌아온 경우 patrol_manager가 하이브리드 이벤트로 이어서 재개하므로 /start_patrol 재호출 생략
                 if previous_state != RobotState.REMOTE_CONTROL:
-                    self.call_start_patrol()
+                    self.call_start_patrol(self.current_route_id)
 
             case RobotState.RETURN_HOME:
                 self._cancel_current_task()
@@ -330,15 +332,15 @@ class RobotStateManager(Node):
             case RobotState.RETURN_START:
                 self._cancel_current_task_and_return_start()
 
-    def call_start_patrol(self):
+    def call_start_patrol(self, route_id=None):
         self.get_logger().info("Calling /start_patrol service...")
         if not self.start_patrol_client.wait_for_service(timeout_sec=1.0):
             self.get_logger().warn("/start_patrol not available")
             return
 
+        target_route = route_id or self.current_route_id or "Traj1"
         req = StartPatrol.Request()
-        route_id = self.get_parameter("route_id").value or "Traj1"
-        req.route_id = str(route_id)
+        req.route_id = str(target_route)
         self.get_logger().info(f"Calling /start_patrol (route_id: {req.route_id})...")
 
         future = self.start_patrol_client.call_async(req)
