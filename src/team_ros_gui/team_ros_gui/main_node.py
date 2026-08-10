@@ -1,5 +1,6 @@
 import sys
 import rclpy
+import time
 from rclpy.node import Node
 from PyQt5.QtWidgets import QApplication, QMessageBox
 from PyQt5.QtCore import QTimer, QProcess
@@ -43,7 +44,14 @@ class MainROSNode(Node):
         self.sensor_connected_logged = False
         self.fire_alert_played = False
         self.safe_alert_played = True
+        self.last_temp_time = time.time()
+        self.last_fire_time = time.time()
+        self.last_camera_time = time.time()
+        self.last_fire_detected_time = time.time()
 
+        self.sensor_error_logged = False
+        self.camera_error_logged = False
+        
         self.visual_handler = VisualHandler(self.ui, marker_size, dictionary_name)
         self.status_handler = StatusHandler(self.ui)
         self.telemetry_handler = TelemetryHandler(self.ui)
@@ -62,6 +70,7 @@ class MainROSNode(Node):
         self.estop_pub = self.create_publisher(Bool, '/estop', 10)
         self.mission_pub = self.create_publisher(String, '/mission_cmd', 10)
         self.led_pub = self.create_publisher(Int32, '/cmd/led_color', 10)
+        self.sensor_watchdog = self.create_timer(1.0, self.check_sensors_alive)
 
         qos_profile = QoSProfile(
             reliability=ReliabilityPolicy.BEST_EFFORT,
@@ -80,11 +89,11 @@ class MainROSNode(Node):
         self.flame_sub = self.create_subscription(Bool, '/sensor/flame', self.fire_callback, 10)
 
 
-
+        self.ui.btn_clear_fire.clicked.connect(self.handle_fire_cleared)
         self.ui.btn_set_initial.clicked.connect(self.handle_set_initial_pose)
         self.ui.btn_start_mission.clicked.connect(self.handle_start_mission)
         self.ui.btn_estop.clicked.connect(self.handle_estop)
-        self.ui.btn_estop_release.clicked.connect(self.handle_estop_release)
+        #self.ui.btn_estop_release.clicked.connect(self.handle_estop_release)
 
 
     def handle_set_initial_pose(self):
@@ -115,12 +124,12 @@ class MainROSNode(Node):
         self.logging_handler.append_log("[긴급] 비상 정지(E-STOP) 버튼이 눌렸습니다. 로봇 주행을 강제 정지합니다.")
         self.publish_tts_command("비상 정지", volume=1.0, repeat=2)
 
-    def handle_estop_release(self):
-        """ 비상 정지 해제 버튼 클릭 시 동작 """
-        self.publish_estop(False)
-        self.status_handler.update_led_color("green")
-        self.logging_handler.append_log("[알림] 비상 정지가 해제되었습니다. 로봇이 정상 상태로 복귀합니다.")
-        self.publish_tts_command("비상 정지 해제", volume=1.0, repeat=1)
+    #def handle_estop_release(self):
+    #    """ 비상 정지 해제 버튼 클릭 시 동작 """
+    #    self.publish_estop(False)
+    #    self.status_handler.update_led_color("green")
+    #    self.logging_handler.append_log("[알림] 비상 정지가 해제되었습니다. 로봇이 정상 상태로 복귀합니다.")
+    #    self.publish_tts_command("비상 정지 해제", volume=1.0, repeat=1)
 
     def spin_ros(self):
         rclpy.spin_once(self, timeout_sec=0)
@@ -148,6 +157,7 @@ class MainROSNode(Node):
         self.mission_pub.publish(msg)
 
     def image_callback(self, msg):
+        self.last_camera_time = time.time()
         self.frame_count += 1
         self.status_handler.receive_heartbeat()
         if self.frame_skip > 1:
@@ -160,13 +170,56 @@ class MainROSNode(Node):
             self.get_logger().error(f'cv_bridge conversion failed: {e}')
             return
 
+    def check_sensors_alive(self):
+        current_time = time.time()
+        
+
+        sensor_disconnected = (current_time - self.last_temp_time > 2.0) or \
+                              (current_time - self.last_fire_time > 2.0)
+        
+
+        camera_disconnected = (current_time - self.last_camera_time > 3.0)
+        
+
+        if sensor_disconnected:
+            
+            if not self.sensor_error_logged:
+                
+                self.logging_handler.append_log("[경고] 아두이노 센서(온습도/불꽃) 통신 단절!")
+                
+                self.telemetry_handler.update_sensor_health(False)
+                self.status_handler.update_led_color("yellow")
+                
+                self.sensor_error_logged = True
+        
+        else:
+            
+            if self.sensor_error_logged:
+                self.logging_handler.append_log("[안내] 아두이노 센서 통신이 복구되었습니다.")
+                self.telemetry_handler.update_sensor_health(True)
+                                
+                self.sensor_error_logged = False
+
+        if camera_disconnected:
+            if not self.camera_error_logged:
+                self.logging_handler.append_log("[경고] 카메라 영상 수신 단절!")
+                self.status_handler.update_led_color("purple")
+                self.camera_error_logged = True
+                
+        else:
+            if self.camera_error_logged:
+                self.logging_handler.append_log("[안내] 카메라 영상 수신이 복구되었습니다.")
+                self.camera_error_logged = False
+
     def heartbeat_callback(self, msg):
         self.status_handler.receive_heartbeat()
 
     def led_callback(self, msg):
-        self.status_handler.update_led_color(msg.data)
+        if not self.fire_alert_played:
+            self.status_handler.update_led_color(msg.data)
 
     def temp_callback(self, msg):
+        self.last_temp_time = time.time()
         self.current_temp = msg.data
         self.status_handler.update_temperature(msg.data)
         self.status_handler.receive_heartbeat()
@@ -181,6 +234,7 @@ class MainROSNode(Node):
             self.sensor_connected_logged = True
 
     def humid_callback(self, msg):
+        self.last_temp_time = time.time()
         self.current_humid = msg.data
         self.status_handler.update_humidity(msg.data)
         self.status_handler.receive_heartbeat()
@@ -250,38 +304,38 @@ class MainROSNode(Node):
         self.logging_handler.append_log(f"[알림] {msg.data}")
 
     def fire_callback(self, msg):
-        import time
+        self.last_fire_time = time.time()
         current_time = time.strftime("%Y-%m-%d %H:%M:%S")
         self.status_handler.receive_heartbeat()
-        
 
         if msg.data == True: 
-            
             if not self.fire_alert_played:
                 self.publish_estop(True)
-                self.logging_handler.append_log("[긴급] 화재 감지! 로봇 주행을 정지합니다.")
+                self.logging_handler.append_log("[긴급] 화재 감지! 로봇 주행을 강제 정지합니다.")
                 with open("event_log.txt", "a", encoding="utf-8") as f:
                     f.write(f"[{current_time}] FIRE_EVENT : 화재 발생\n")
-                
                 self.status_handler.update_led_color("red")
-                self.publish_tts_command("화재발생", volume=1.0, repeat=2)
                 
-                self.fire_alert_played = True   
-                self.safe_alert_played = False  
+                self.ui.fire_dialog.show()
+                
+                self.fire_alert_played = True
 
-        else:  
-            
-            if not self.safe_alert_played:
-                self.publish_estop(False)
-                self.logging_handler.append_log("화재 상황 종료. 안전 상태로 복귀합니다.")
-                with open("event_log.txt", "a", encoding="utf-8") as f:
-                    f.write(f"[{current_time}] FIRE_EVENT_CLEARED : 상황 종료\n")
-                
-                self.status_handler.update_led_color("green")
-                self.publish_tts_command("안전 상태입니다", volume=1.0, repeat=1)
-                
-                self.safe_alert_played = True    
-                self.fire_alert_played = False   
+    def handle_fire_cleared(self):
+        """ 화재 확인 완료 버튼 클릭 시 실행 (상태 복구) """
+        # 1. 경고창 숨기기
+        self.ui.fire_dialog.hide()
+        
+        # 2. 시스템 정상화
+        self.publish_estop(False)
+        self.status_handler.update_led_color("gray")
+        self.logging_handler.append_log("[안내] 화재상황 종료. 로봇 주행을 재개합니다")
+        
+        current_time = time.strftime("%Y-%m-%d %H:%M:%S")
+        with open("event_log.txt", "a", encoding="utf-8") as f:
+            f.write(f"[{current_time}] FIRE_EVENT_CLEARED : 관리자 확인 완료 및 순찰 재개\n")
+        
+        # 3. 깃발 초기화
+        self.fire_alert_played = False
 
 def main(args=None):
     rclpy.init(args=args)

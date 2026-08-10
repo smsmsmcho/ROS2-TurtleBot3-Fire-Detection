@@ -1,7 +1,7 @@
 import sys
-from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
+from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QHBoxLayout, QGridLayout, QFormLayout, QGroupBox, 
-                             QLabel, QPushButton, QComboBox, QProgressBar, QTextEdit)
+                             QLabel, QPushButton, QComboBox, QProgressBar, QTextEdit, QDialog)
 from PyQt5.QtCore import Qt
 
 class MainWindow(QMainWindow):
@@ -17,9 +17,37 @@ class MainWindow(QMainWindow):
         # 전체 레이아웃 (가로로 2분할: 좌측 Visual / 우측 나머지)
         self.main_layout = QHBoxLayout(self.centralwidget)
 
+        self.setup_fire_dialog()
+
         # UI 생성 함수들 호출
         self.init_visual_group()
         self.init_right_panel()
+
+    def setup_fire_dialog(self):
+        """ 화재 경고 다이얼로그 UI 구성 """
+        self.fire_dialog = QDialog(self)
+        self.fire_dialog.setWindowFlags(Qt.FramelessWindowHint | Qt.Dialog)
+        self.fire_dialog.setModal(True) # 다른 버튼 클릭 잠금
+        self.fire_dialog.resize(500, 200)
+        
+        self.fire_dialog.setStyleSheet("""
+            QDialog { background-color: #fff3f3; border: 3px solid #ff4444; border-radius: 10px; }
+            QLabel { font-size: 22px; font-weight: bold; color: #cc0000; margin: 20px; }
+            QPushButton { background-color: #ff4444; color: white; font-size: 18px; font-weight: bold; padding: 15px; border-radius: 5px; }
+            QPushButton:hover { background-color: #cc0000; }
+        """)
+        
+        layout = QVBoxLayout()
+        
+        lbl_warning = QLabel("🔥 화재가 감지되어 확인이 필요합니다 🔥")
+        lbl_warning.setAlignment(Qt.AlignCenter)
+        layout.addWidget(lbl_warning)
+        
+        # 버튼을 나중에 main_node.py에서 연결할 수 있도록 self 변수로 만듭니다.
+        self.btn_clear_fire = QPushButton("확인 완료 및 순찰 재개")
+        layout.addWidget(self.btn_clear_fire)
+        
+        self.fire_dialog.setLayout(layout)        
 
     def init_visual_group(self):
         """ 1. Visual 그룹박스 (화면 왼쪽 - 카메라 전용) """
@@ -84,7 +112,7 @@ class MainWindow(QMainWindow):
         # 3. Telemetry & Health 그룹박스
         # ----------------------------------------------------
         self.gb_telemetry = QGroupBox("Telemetry & Health")
-        telemetry_layout = QFormLayout(self.gb_telemetry) # 폼(라벨-위젯 쌍) 정렬
+        telemetry_layout = QFormLayout(self.gb_telemetry)
 
         self.prog_battery = QProgressBar()
         self.prog_battery.setValue(0)
@@ -113,10 +141,10 @@ class MainWindow(QMainWindow):
         self.btn_estop.setStyleSheet("background-color: #d9534f; color: white; font-weight: bold; height: 35px;")
         
         self.btn_estop_release = QPushButton("비상 정지 해제")
-        self.btn_estop_release.setStyleSheet("height: 35px;")
+
         
         control_layout.addWidget(self.btn_estop, 1, 0)
-        control_layout.addWidget(self.btn_estop_release, 1, 1)
+
 
         right_panel_layout.addWidget(self.gb_control)
 
