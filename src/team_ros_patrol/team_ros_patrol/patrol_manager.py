@@ -344,6 +344,11 @@ class PatrolManager(Node):
             if not self._stop_requested:
                 self.get_logger().info("[PATROL] 순찰 완수 -> COMPLETED 전이")
                 self._set_state(PatrolState.COMPLETED, event=PatrolEvent.PATROL_FINISHED)
+                time.sleep(1.0)
+                self.route.reset()
+                self._initial_pose_needed = True
+                self._set_state(PatrolState.IDLE, event=PatrolEvent.NONE)
+                self.get_logger().info("✅ [PATROL] 완수 후 자율 IDLE 초기화 완료")
 
         except Exception as e:
             self.get_logger().error(f"순찰 루프 예외 발생: {e}")
