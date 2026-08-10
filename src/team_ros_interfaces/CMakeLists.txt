@@ -22,10 +22,11 @@ rosidl_generate_interfaces(${PROJECT_NAME}
     "srv/NavigateToWaypoint.srv"
     "srv/GetWaypoints.srv"
     "srv/SetRemoteControl.srv"
+
     DEPENDENCIES
     std_msgs
     rcl_interfaces
-)
+
 
 if(BUILD_TESTING)
   find_package(ament_lint_auto REQUIRED)
