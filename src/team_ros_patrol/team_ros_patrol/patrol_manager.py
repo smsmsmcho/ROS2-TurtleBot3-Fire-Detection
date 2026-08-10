@@ -176,7 +176,6 @@ class PatrolManager(Node):
             self.get_logger().error(response.message)
             return response
 
-        self._initial_pose_needed = True
         self._set_state(PatrolState.MOVING)
         self._start_patrol_thread()
 
@@ -229,7 +228,6 @@ class PatrolManager(Node):
         if self._patrol_thread is not None and self._patrol_thread.is_alive():
             self._patrol_thread.join(timeout=1.0)
         self._stop_requested = False
-        self._initial_pose_needed = True
         self.route.reset()
         self._set_state(PatrolState.IDLE, event=PatrolEvent.PATROL_CANCELLED)
         response.success = True
@@ -251,11 +249,11 @@ class PatrolManager(Node):
         self._patrol_thread.start()
         self.get_logger().info("순찰 워커 스레드가 정상 기동되었습니다.")
 
-    def _request_set_initial_pose(self, x: float, y: float, yaw: float, frame_id: str = "map"):
+    def _request_set_initial_pose(self, x: float, y: float, yaw: float, frame_id: str = "map") -> bool:
         self.get_logger().info(f"AMCL 위치 설정 서비스(/set_initial_pose) 대기 중...")
         if not self.set_initial_pose_client.wait_for_service(timeout_sec=5.0):
             self.get_logger().error("AMCL 초기위치 설정 서비스 대기 시간 초과!")
-            return
+            return False
 
         req = SetInitialPose.Request()
         req.x = float(x)
@@ -267,15 +265,17 @@ class PatrolManager(Node):
         fut = self.set_initial_pose_client.call_async(req)
         while not fut.done():
             if self._stop_requested:
-                return
+                return False
             time.sleep(0.05)
 
         res = fut.result()
         if res and res.success:
             self.get_logger().info("AMCL 위치 설정 서비스 응답 수신 완료!")
+            return True
         else:
             msg = res.message if res else "응답 없음"
             self.get_logger().warn(f"AMCL 위치 설정 실패: {msg}")
+            return False
 
     def _run_patrol_scenario(self):
         """순찰 시나리오 직관적인 순차 실행"""
@@ -288,11 +288,14 @@ class PatrolManager(Node):
             if self._initial_pose_needed and self.route.initial_pose:
                 init_p = self.route.initial_pose
                 self.get_logger().info(f"신규 순찰 개시: AMCL 초기 위치 설정 중... (x={init_p.x}, y={init_p.y})")
-                self._request_set_initial_pose(init_p.x, init_p.y, init_p.yaw, self.route.frame_id)
-                self._initial_pose_needed = False
+                if self._request_set_initial_pose(init_p.x, init_p.y, init_p.yaw, self.route.frame_id):
+                    self._initial_pose_needed = False
+                    self.get_logger().info("✅ AMCL 초기 위치 설정 성공 -> 완료 플래그(_initial_pose_needed=False) 확정")
+                else:
+                    self.get_logger().warn("⚠️ AMCL 초기 위치 설정 실패 -> 재시도용 플래그 유지")
                 time.sleep(1.0)
             else:
-                self.get_logger().info(f"순찰 재개 (지점 Index {self.route.current_index}): 현재 AMCL 위치 유지하며 계속 주행")
+                self.get_logger().info(f"순찰 개시/재개 (지점 Index {self.route.current_index}): 현재 AMCL 위치 유지하며 계속 주행")
 
             # 2. 순차적 경유지 이동 루프
             while not self._stop_requested:
@@ -346,7 +349,6 @@ class PatrolManager(Node):
                 self._set_state(PatrolState.COMPLETED, event=PatrolEvent.PATROL_FINISHED)
                 time.sleep(1.0)
                 self.route.reset()
-                self._initial_pose_needed = True
                 self._set_state(PatrolState.IDLE, event=PatrolEvent.NONE)
                 self.get_logger().info("✅ [PATROL] 완수 후 자율 IDLE 초기화 완료")
 

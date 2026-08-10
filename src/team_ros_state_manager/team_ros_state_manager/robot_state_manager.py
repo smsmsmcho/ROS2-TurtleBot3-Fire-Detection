@@ -317,9 +317,15 @@ class RobotStateManager(Node):
 
         match state:
             case RobotState.PATROL:
+                if previous_state == RobotState.CHARGING:
+                    self._cancel_docking_task()
                 # REMOTE_CONTROL에서 돌아온 경우 patrol_manager가 하이브리드 이벤트로 이어서 재개하므로 /start_patrol 재호출 생략
                 if previous_state != RobotState.REMOTE_CONTROL:
                     self.call_start_patrol(self.current_route_id)
+
+            case RobotState.REMOTE_CONTROL:
+                if previous_state == RobotState.CHARGING:
+                    self._cancel_docking_task()
 
             case RobotState.RETURN_HOME:
                 self.call_start_docking()
@@ -374,6 +380,11 @@ class RobotStateManager(Node):
         if self.cancel_patrol_client.wait_for_service(timeout_sec=0.5):
             req = Trigger.Request()
             self.cancel_patrol_client.call_async(req)
+        if self.cancel_docking_client.wait_for_service(timeout_sec=0.5):
+            req = Trigger.Request()
+            self.cancel_docking_client.call_async(req)
+
+    def _cancel_docking_task(self):
         if self.cancel_docking_client.wait_for_service(timeout_sec=0.5):
             req = Trigger.Request()
             self.cancel_docking_client.call_async(req)
