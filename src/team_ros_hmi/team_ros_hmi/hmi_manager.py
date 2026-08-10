@@ -122,7 +122,7 @@ class HmiManager(Node):
             return
 
         # STATE_IDLE (0): 순찰 대기 중 (STANDBY) 1회 발동 (복귀 주행 중이 아닐 때만)
-        if current_state == PatrolStatus.STATE_IDLE and self._last_state != PatrolStatus.STATE_IDLE and self._last_robot_state != "RETURN_START":
+        if current_state == PatrolStatus.STATE_IDLE and self._last_state != PatrolStatus.STATE_IDLE and self._last_robot_state not in ["RETURN_START", "RETURN_HOME", "PATROL"]:
             self.get_logger().info("[HMI] 순찰 대기(STANDBY) 상태 피드백 작동!")
             self._set_led_color("BLUE_ON")
             self._speak_with_effect(
