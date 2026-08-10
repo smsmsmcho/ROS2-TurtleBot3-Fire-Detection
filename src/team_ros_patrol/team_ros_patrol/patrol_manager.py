@@ -22,7 +22,7 @@ from cv_bridge import CvBridge
 
 
 from team_ros_interfaces.srv import StartPatrol, SetInitialPose, NavigateToWaypoint
-from team_ros_interfaces.msg import PatrolStatus
+from team_ros_interfaces.msg import PatrolStatus, RobotStatus
 
 from .patrol_types import PatrolState, PatrolEvent, Waypoint
 from .patrol_route import PatrolRoute
@@ -66,6 +66,7 @@ class PatrolManager(Node):
         self.create_subscription(Float32, "/sensor/temperature", self._temperature_callback, 10)
         self.create_subscription(Float32, "/sensor/humidity", self._humidity_callback, 10)
         self.create_subscription(Image,"/camera/image_raw",self._image_callback,10)
+        self.create_subscription(RobotStatus, "/robot_status", self._robot_status_callback, 10)
         self.tts_pub = self.create_publisher(String,"/tts/text",10)
 
 
@@ -130,6 +131,29 @@ class PatrolManager(Node):
             )
         except Exception as e:
             self.get_logger().error(f"이미지 변환 실패: {e}")
+
+    def _robot_status_callback(self, msg: RobotStatus):
+        """전역 로봇 상태(/robot_status) 변화 감지 시 하이브리드 이벤트 처리"""
+        new_robot_state = msg.state
+        if hasattr(self, '_prev_global_robot_state') and self._prev_global_robot_state == new_robot_state:
+            return
+
+        prev_global_state = getattr(self, '_prev_global_robot_state', None)
+        self._prev_global_robot_state = new_robot_state
+
+        # 1. 순찰 이동 중(MOVING) REMOTE_CONTROL 전이 감지 시 -> 순찰 자율 일시정지 (PAUSED)
+        if new_robot_state == 'REMOTE_CONTROL' and self.state == PatrolState.MOVING:
+            self.get_logger().info('🤖 [HYBRID EVENT] 전역 로봇 상태 REMOTE_CONTROL 감지: 순찰 일시정지(PAUSED)')
+            self._stop_requested = True
+            if self.cancel_nav_client.wait_for_service(timeout_sec=0.2):
+                self.cancel_nav_client.call_async(Trigger.Request())
+            self._set_state(PatrolState.PAUSED)
+
+        # 2. REMOTE_CONTROL 종료 후 다시 PATROL 복귀 감지 시 -> 순찰 자율 이어서 재개 (MOVING)
+        elif prev_global_state == 'REMOTE_CONTROL' and new_robot_state == 'PATROL' and self.state == PatrolState.PAUSED:
+            self.get_logger().info('🤖 [HYBRID EVENT] 전역 로봇 상태 PATROL 복귀 감지: 순찰 이어서 재개(MOVING)')
+            self._set_state(PatrolState.MOVING)
+            self._start_patrol_thread()
 
     # =============================================================
     # Service Handlers

@@ -196,7 +196,17 @@ class HmiManager(Node):
 
         self.get_logger().info(f"[HMI] 전역 로봇 상태 변경 감지: {self._last_robot_state} -> {current_state}")
 
-        if current_state == "RETURN_START":
+        if current_state == "REMOTE_CONTROL":
+            self.get_logger().info("[HMI] 원격 제어(REMOTE_CONTROL) 피드백 작동!")
+            self._set_led_color("CYAN_BLINK")
+            self._speak(text="원격 제어 모드가 시작되었습니다.")
+
+        elif current_state != "REMOTE_CONTROL" and self._last_robot_state == "REMOTE_CONTROL":
+            self.get_logger().info("[HMI] 원격 제어 종료 피드백 작동!")
+            self._set_led_color("BLUE_FLASH")
+            self._speak(text="원격 제어가 종료되었습니다.")
+
+        elif current_state == "RETURN_START":
             self.get_logger().info("[HMI] 시작점 복귀(RETURN_START) 피드백 작동!")
             self._set_led_color("YELLOW_BLINK")
             self._speak("시작 지점으로 복귀합니다.")
@@ -205,11 +215,6 @@ class HmiManager(Node):
             self.get_logger().info("[HMI] 충전 지점 이동(RETURN_HOME) 피드백 작동!")
             self._set_led_color("YELLOW_BLINK")
             self._speak("충전 지점으로 이동합니다.")
-            
-        elif current_state == "STANDBY" and self._last_robot_state in ["RETURN_START", "RETURN_HOME"]:
-            self.get_logger().info("[HMI] 복귀 완료 후 대기(STANDBY) 피드백 작동!")
-            self._set_led_color("BLUE_ON")
-            self._speak("대기 지점에 도착하였습니다.")
 
         self._last_robot_state = current_state
 
@@ -239,7 +244,11 @@ class HmiManager(Node):
         cmd = msg.data.upper()
         self.get_logger().info(f"[HMI] 직접 명령어 수신: '{cmd}'")
 
-        if cmd == "ARRIVED":
+        if cmd in ["AMCL_INITIALIZED", "INIT_POSE_SUCCESS"]:
+            self.get_logger().info("[HMI] AMCL 초기 위치 설정 성공 피드백 작동!")
+            self._set_led_color("GREEN_FLASH")
+            # self._speak_with_effect(text="AMCL 초기 위치 설정이 완료되었습니다.", sound_id="standby")
+        elif cmd == "ARRIVED":
             self._set_led_color("GREEN_FLASH")
             self._speak_with_effect(text="목적지에 도착했습니다.", sound_id="waypoint")
         elif cmd =="FiRE":

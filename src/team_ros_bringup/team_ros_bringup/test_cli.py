@@ -7,7 +7,7 @@ import rclpy
 from rclpy.node import Node
 from std_srvs.srv import Trigger
 from rcl_interfaces.msg import Parameter, ParameterValue, ParameterType
-from team_ros_interfaces.srv import StartPatrol, DispatchEvent
+from team_ros_interfaces.srv import StartPatrol, DispatchEvent, SetRemoteControl
 
 
 class TestCLI(Node):
@@ -17,12 +17,32 @@ class TestCLI(Node):
         self.stop_patrol_client = self.create_client(Trigger, '/gui/stop_patrol')
         self.resume_patrol_client = self.create_client(Trigger, '/gui/resume_patrol')
         self.cancel_patrol_client = self.create_client(Trigger, '/gui/cancel_patrol')
+        self.set_remote_control_client = self.create_client(SetRemoteControl, '/gui/set_remote_control')
         self.dispatch_event_client = self.create_client(DispatchEvent, '/dispatch_event')
         self.init_amcl_pose_client = self.create_client(Trigger, '/gui/init_amcl_pose')
         self.start_docking_client = self.create_client(Trigger, '/start_docking')
         self.start_visual_docking_client = self.create_client(Trigger, '/start_visual_docking')
         self.reset_standby_client = self.create_client(Trigger, '/reset_to_standby')
         self.toggle_mute_client = self.create_client(Trigger, '/audio/toggle_mute')
+        self.remote_control_enabled = False
+
+    def send_toggle_remote_control(self):
+        """/gui/set_remote_control 서비스 호출 (원격 제어 ON/OFF 토글)"""
+        req = SetRemoteControl.Request()
+        req.enable = not self.remote_control_enabled
+
+        if not self.set_remote_control_client.wait_for_service(timeout_sec=1.0):
+            print('❌ /gui/set_remote_control 서비스를 찾을 수 없습니다. (gui_interface_manager 노드 실행 필요)')
+            return
+
+        future = self.set_remote_control_client.call_async(req)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
+        res = future.result()
+        if res:
+            if res.success:
+                self.remote_control_enabled = req.enable
+            status_str = "활성화 (ON)" if req.enable else "해제 (OFF)"
+            print(f'🎮 [원격 제어 토글 ({status_str}) 응답] success={res.success}, message="{res.message}"')
 
     def send_start_visual_docking(self):
         """/start_visual_docking 서비스 호출 (Nav2 생략, 시각 도킹 단독)"""
@@ -168,6 +188,7 @@ MENU_OPTIONS = [
     {"key": "v", "label": "ArUco 시각 도킹 단독 시작 (Nav2/AMCL/지도 생략, /start_visual_docking)", "action": lambda cli: cli.send_start_visual_docking()},
     {"key": "6", "label": "FSM BATTERY_LOW (배터리 부족 이벤트)", "action": lambda cli: cli.send_debug_event('BATTERY_LOW')},
     {"key": "7", "label": "robot_state 강제 STANDBY 리셋 (/reset_to_standby)", "action": lambda cli: cli.send_reset_standby()},
+    {"key": "r", "label": "원격 제어 ON/OFF 토글 (/gui/set_remote_control)", "action": lambda cli: cli.send_toggle_remote_control()},
     {"key": "m", "label": "사운드 음소거(Mute) ON/OFF 토글 (/audio/toggle_mute)", "action": lambda cli: cli.send_toggle_mute()},
 ]
 
