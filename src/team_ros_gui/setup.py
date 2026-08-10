@@ -24,6 +24,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'main_node = team_ros_gui.main_node:main',
         ],
     },
 )
