@@ -2,9 +2,13 @@ import sys
 from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
                              QHBoxLayout, QGridLayout, QFormLayout, QGroupBox, 
                              QLabel, QPushButton, QComboBox, QProgressBar, QTextEdit, QDialog)
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, pyqtSignal
 
 class MainWindow(QMainWindow):
+
+    sig_remote_mode = pyqtSignal(bool)       
+    sig_cmd_vel = pyqtSignal(float, float)
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("야간 무인 환경 측정 및 화재 감시 관제 시스템")
@@ -20,7 +24,7 @@ class MainWindow(QMainWindow):
         self.setup_fire_dialog()
 
         # UI 생성 함수들 호출
-        self.init_visual_group()
+        self.init_left_panel()
         self.init_right_panel()
 
     def setup_fire_dialog(self):
@@ -49,22 +53,100 @@ class MainWindow(QMainWindow):
         
         self.fire_dialog.setLayout(layout)        
 
-    def init_visual_group(self):
-        """ 1. Visual 그룹박스 (화면 왼쪽 - 카메라 전용) """
+    def init_left_panel(self):
+        """ 1. 좌측 패널 (상단: 카메라 / 하단: 원격 조종) """
+        # 좌측 전체를 담을 빈 컨테이너 생성
+        self.left_container = QWidget()
+        left_layout = QVBoxLayout(self.left_container)
+        left_layout.setContentsMargins(0, 0, 0, 0) # 컨테이너 여백 제거
+
+        # ==========================================
+        # [상단] Visual 그룹박스 (카메라 전용)
+        # ==========================================
         self.gb_visual = QGroupBox("Fire Detection Camera")
         visual_layout = QVBoxLayout(self.gb_visual)
 
-        # 실시간 카메라 라벨 (맵 지우고 카메라가 꽉 차게!)
         self.lbl_camera = QLabel("실시간 화재 감시 스트리밍")
         self.lbl_camera.setStyleSheet("background-color: #1e1e1e; color: white; font-size: 20px; font-weight: bold;")
         self.lbl_camera.setAlignment(Qt.AlignCenter)
-
-        self.lbl_camera.setMinimumSize(640, 480)
-
+        
+        # 카메라 최소 크기 유지
+        self.lbl_camera.setMinimumSize(640, 360) 
+        
         visual_layout.addWidget(self.lbl_camera)
 
-        # 메인 레이아웃의 왼쪽에 추가 (가로 비율 6 차지)
-        self.main_layout.addWidget(self.gb_visual, stretch=6)
+        # ==========================================
+        # [하단] Teleop 그룹박스 (원격 조종)
+        # ==========================================
+        self.gb_teleop = QGroupBox("원격 조종 및 주행 (Teleop)")
+        teleop_layout = QVBoxLayout(self.gb_teleop)
+
+        # 1. 원격 조정 모드 버튼
+        self.btn_remote_mode = QPushButton("원격 조종 모드 on/off")
+        self.btn_remote_mode.setCheckable(True) # ON/OFF 상태를 가질 수 있게 설정
+        self.btn_remote_mode.setMinimumHeight(40)
+        self.btn_remote_mode.setStyleSheet("""
+            QPushButton:checked { background-color: #4CAF50; color: white; font-weight: bold; }
+        """)
+        teleop_layout.addWidget(self.btn_remote_mode)
+
+        grid_pad = QGridLayout()
+        
+        self.btn_up = QPushButton("▲ 앞")
+        self.btn_down = QPushButton("▼ 뒤")
+        self.btn_left = QPushButton("◀ 좌")
+        self.btn_right = QPushButton("▶ 우")
+
+        # 버튼들 크기 통일
+        for btn in [self.btn_up, self.btn_down, self.btn_left, self.btn_right]:
+            btn.setMinimumSize(80, 60)
+            btn.setCursor(Qt.PointingHandCursor)
+
+        # 그리드 좌표에 버튼 배치 (행, 열)
+        grid_pad.addWidget(self.btn_up, 0, 1)
+        grid_pad.addWidget(self.btn_left, 1, 0)
+        grid_pad.addWidget(self.btn_right, 1, 2)
+        grid_pad.addWidget(self.btn_down, 2, 1)
+
+        # 십자키를 가운데로 예쁘게 정렬하기 위해 좌우에 빈 공간(Spacer) 추가
+        h_spacer_layout = QHBoxLayout()
+        h_spacer_layout.addStretch()
+        h_spacer_layout.addLayout(grid_pad)
+        h_spacer_layout.addStretch()
+
+        teleop_layout.addLayout(h_spacer_layout)
+
+        # ==========================================
+        # 좌측 레이아웃에 상/하단 결합 (비율 1:1)
+        # ==========================================
+        left_layout.addWidget(self.gb_visual, stretch=1)
+        left_layout.addWidget(self.gb_teleop, stretch=1)
+
+        # 완성된 좌측 패널을 메인 레이아웃에 추가 (기존처럼 가로 비율 6 유지)
+        self.main_layout.addWidget(self.left_container, stretch=6)
+
+        self.set_directional_buttons_enabled(False)
+        self.btn_remote_mode.toggled.connect(self.on_remote_mode_toggled)
+
+        self.btn_up.pressed.connect(lambda: self.sig_cmd_vel.emit(0.2, 0.0))
+        self.btn_up.released.connect(lambda: self.sig_cmd_vel.emit(0.0, 0.0))
+        self.btn_down.pressed.connect(lambda: self.sig_cmd_vel.emit(-0.2, 0.0))
+        self.btn_down.released.connect(lambda: self.sig_cmd_vel.emit(0.0, 0.0))
+        self.btn_left.pressed.connect(lambda: self.sig_cmd_vel.emit(0.0, 0.5))
+        self.btn_left.released.connect(lambda: self.sig_cmd_vel.emit(0.0, 0.0))
+        self.btn_right.pressed.connect(lambda: self.sig_cmd_vel.emit(0.0, -0.5))
+        self.btn_right.released.connect(lambda: self.sig_cmd_vel.emit(0.0, 0.0))
+
+    def set_directional_buttons_enabled(self, state: bool):
+        self.btn_up.setEnabled(state)
+        self.btn_down.setEnabled(state)
+        self.btn_left.setEnabled(state)
+        self.btn_right.setEnabled(state)
+
+    def on_remote_mode_toggled(self, checked: bool):
+        self.set_directional_buttons_enabled(checked)
+        self.btn_remote_mode.setText("원격 조종 모드 (ON)" if checked else "원격 조종 모드 (OFF)")
+        self.sig_remote_mode.emit(checked)
 
 
     def init_right_panel(self):

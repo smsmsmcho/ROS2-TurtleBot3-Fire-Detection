@@ -12,8 +12,9 @@ from std_msgs.msg import String, Int32, Bool, Float32
 from sensor_msgs.msg import CompressedImage, BatteryState
 
 from team_ros_interfaces.msg import AudioCommand, PatrolStatus, RobotStatus
-from team_ros_interfaces.srv import StartPatrol, SetInitialPose, GetWaypoints
+from team_ros_interfaces.srv import StartPatrol, SetInitialPose, GetWaypoints, SetRemoteControl
 from std_srvs.srv import Trigger
+from geometry_msgs.msg import Twist
 
 from team_ros_gui.ros_workers.handler_visual import VisualHandler
 from team_ros_gui.ros_workers.handler_status import StatusHandler
@@ -68,12 +69,13 @@ class MainROSNode(Node):
         self.audio_pub = self.create_publisher(AudioCommand, '/audio/command', 10)
         self.estop_pub = self.create_publisher(Bool, '/estop', 10)
         self.led_pub = self.create_publisher(Int32, '/cmd/led_color', 10)
-        
-        
-        self.start_patrol_client = self.create_client(Trigger, '/gui/start_patrol')
+        self.cmd_vel_pub = self.create_publisher(Twist, '/gui/cmd_vel', 10)
+                
+        self.start_patrol_client = self.create_client(StartPatrol, '/gui/start_patrol')
         self.set_initial_pose_client = self.create_client(Trigger, '/gui/init_amcl_pose')
         self.cli_get_waypoints = self.create_client(GetWaypoints, '/gui/get_waypoints')
         self.stop_patrol_client = self.create_client(Trigger, '/gui/stop_patrol')
+        self.remote_srv_client = self.create_client(SetRemoteControl, '/gui/set_remote_control')
 
         self.sensor_watchdog = self.create_timer(1.0, self.check_sensors_alive)
              
@@ -95,6 +97,34 @@ class MainROSNode(Node):
         self.sub_patrol_status = self.create_subscription(PatrolStatus, '/patrol_status', self.patrol_status_callback, 10)
 
         self.ui.btn_clear_fire.clicked.connect(self.handle_fire_cleared)
+
+    def request_remote_control(self, enable: bool):
+        if not self.remote_srv_client.wait_for_service(timeout_sec=1.0):
+            self.get_logger().error('원격 제어 서비스를 찾을 수 없습니다.')
+            return
+
+        req = SetRemoteControl.Request()
+        req.enable = enable
+        
+        future = self.remote_srv_client.call_async(req)
+        future.add_done_callback(self.remote_control_callback)
+
+    def remote_control_callback(self, future):
+        try:
+            response = future.result()
+            if response.success:
+                self.get_logger().info(f'원격 제어 변경 성공: {response.message}')
+            else:
+                self.get_logger().error(f'원격 제어 변경 실패: {response.message}')
+        except Exception as e:
+            self.get_logger().error(f'서비스 호출 예외: {e}')
+
+
+    def publish_cmd_vel(self, linear_x: float, angular_z: float):
+        msg = Twist()
+        msg.linear.x = float(linear_x)
+        msg.angular.z = float(angular_z)
+        self.cmd_vel_pub.publish(msg)
 
     def request_waypoints(self):
         self.get_logger().info("GUI 실행 완료! 백그라운드에서 경로 서비스 연결을 시도합니다...")
@@ -178,7 +208,6 @@ class MainROSNode(Node):
             self.logging_handler.append_log("[경고] 선택된 경로가 없습니다. 경로를 먼저 불러오세요.")
             return
 
-
         if not self.start_patrol_client.service_is_ready():
             self.logging_handler.append_log("[에러] 순찰 노드(Patrol Manager)가 응답하지 않습니다!")
             return
@@ -189,17 +218,19 @@ class MainROSNode(Node):
         self.logging_handler.append_log(f"[명령] 로봇에 순찰 시작 요청 중... (경로: {path_type})")
         self.publish_tts_command("순찰 임무를 시작합니다.", volume=1.0, repeat=1)
 
-    def start_mission_callback(self, future):
+        future = self.start_patrol_client.call_async(req)
+        future.add_done_callback(self.start_mission_callback)
 
+    def start_mission_callback(self, future):
         try:
             response = future.result()
 
             if response.success: 
                 self.logging_handler.append_log(f"[완료] 로봇이 {self.ui.cb_path.currentText()} 경로로 주행을 시작했습니다!")
             else:
-                self.logging_handler.append_log("[실패] 로봇이 순찰 시작을 거부했습니다. (에러 떴는지 확인 필요)")
+                self.logging_handler.append_log(f"[실패] 로봇이 순찰 시작을 거부했습니다. 이유: {response.message}") # 에러 메시지도 띄워주면 좋습니다!
         except Exception as e:
-            self.logging_handler.append_log(f"[오류] 순찰 시작 명령 전달 실패: {str(e)}")    
+            self.logging_handler.append_log(f"[오류] 순찰 시작 명령 전달 실패: {str(e)}")  
 
     def handle_estop(self):
 

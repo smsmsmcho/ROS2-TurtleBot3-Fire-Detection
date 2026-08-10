@@ -15,6 +15,8 @@ class ControlHandler:
         self.ui.btn_set_initial.clicked.connect(self.ros_node.handle_set_initial_pose)
         self.ui.btn_start_mission.clicked.connect(self.ros_node.handle_start_mission)
         self.ui.btn_estop.clicked.connect(self.ros_node.handle_estop)
+        self.ui.sig_remote_mode.connect(self.ros_node.request_remote_control)
+        self.ui.sig_cmd_vel.connect(self.ros_node.publish_cmd_vel)
 
     def setup_routes_from_yaml(self, yaml_data):
         if not yaml_data or 'trajectories' not in yaml_data:
