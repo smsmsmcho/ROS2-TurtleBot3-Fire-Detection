@@ -228,6 +228,7 @@ class GuiInterfaceManager(Node):
         """주행경로(Waypoints) YAML 파일 정보를 GUI로 전달하는 서비스 핸들러"""
         self.get_logger().info("GUI로부터 주행경로(Waypoints) YAML 정보 요청 수신 -> /gui/get_waypoints")
         yaml_path = self._resolve_yaml_path()
+        self.get_logger().info(f"🔍 YAML 경로 확인: {yaml_path}")
 
         if not yaml_path or not os.path.exists(yaml_path):
             response.success = False
@@ -241,7 +242,6 @@ class GuiInterfaceManager(Node):
                 yaml_content = f.read()
 
             response.success = True
-            response.message = f"주행경로 YAML 전송 완료: {os.path.basename(yaml_path)}"
             response.yaml_raw = yaml_content
             self.get_logger().info(f"✅ GUI로 주행경로 YAML 데이터를 성공적으로 전달했습니다. ({yaml_path})")
         except Exception as e:

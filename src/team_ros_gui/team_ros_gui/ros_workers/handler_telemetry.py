@@ -17,11 +17,23 @@ class TelemetryHandler:
                 "QProgressBar::chunk { background-color: #5cb85c; }"
             )
 
-    def update_sensor_health(self, is_healthy):
-        """ UR-033 센서 이상 감지 상태 반영 """
-        if is_healthy:
+    def update_sensor_health(self, status):
+        """센서 연결 및 데이터 수신 상태 표시"""
+
+        if status == "disconnected":
+            self.ui.lbl_sensor_health.setText("연결 안됨")
+            self.ui.lbl_sensor_health.setStyleSheet(
+                "color: gray; font-weight: bold;"
+            )
+
+        elif status == "healthy":
             self.ui.lbl_sensor_health.setText("정상")
-            self.ui.lbl_sensor_health.setStyleSheet("color: green;")
-        else:
+            self.ui.lbl_sensor_health.setStyleSheet(
+                "color: green; font-weight: bold;"
+            )
+
+        elif status == "error":
             self.ui.lbl_sensor_health.setText("센서 이상 감지!")
-            self.ui.lbl_sensor_health.setStyleSheet("color: red; font-weight: bold;")
+            self.ui.lbl_sensor_health.setStyleSheet(
+                "color: red; font-weight: bold;"
+            )

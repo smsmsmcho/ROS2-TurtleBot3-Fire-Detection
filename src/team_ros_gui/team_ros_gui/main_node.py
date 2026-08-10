@@ -38,10 +38,11 @@ class MainROSNode(Node):
         self.frame_count = 0
         self.frame_skip = 2
         self.sensor_connected_logged = False
+        self.sensor_ever_connected = False
         self.fire_alert_played = False
         self.safe_alert_played = True
-        self.last_temp_time = time.time()
-        self.last_fire_time = time.time()
+        self.last_temp_time = None
+        self.last_fire_time = None
         self.last_camera_time = time.time()
         self.last_fire_detected_time = time.time()
         self.last_robot_state = ""
@@ -266,7 +267,7 @@ class MainROSNode(Node):
 
         self.status_handler.update_led_color("red")
         self.logging_handler.append_log("[긴급] 비상 정지(E-STOP) 버튼 눌림! 순찰 강제 정지!")
-        QTimer.singleShot(3000, lambda: self.status_handler.update_led_color("gray"))
+        QTimer.singleShot(3000, lambda: self.status_handler.update_led_color("red"))
 
     def emergency_stop_callback(self, future):
         try:
@@ -306,34 +307,71 @@ class MainROSNode(Node):
 
     def check_sensors_alive(self):
         current_time = time.time()
-        sensor_disconnected = (current_time - self.last_temp_time > 2.0) or \
-                              (current_time - self.last_fire_time > 2.0)
-        camera_disconnected = (current_time - self.last_camera_time > 3.0)
-        
-        if sensor_disconnected:
+
+        # 센서 토픽 수신 상태 확인
+        sensor_disconnected = (
+            (current_time - self.last_temp_time > 2.0) or
+            (current_time - self.last_fire_time > 2.0)
+        )
+
+        camera_disconnected = (
+            current_time - self.last_camera_time > 3.0
+        )
+
+        # ==========================================================
+        # 센서 상태
+        # ==========================================================
+        if not self.sensor_ever_connected:
+            # 아직 센서 데이터를 한 번도 받지 못함
+            self.telemetry_handler.update_sensor_health("disconnected")
+
+        elif sensor_disconnected:
+            # 한 번은 연결됐지만 일정 시간 동안 데이터가 안 들어옴
             if not self.sensor_error_logged:
-                self.logging_handler.append_log("[경고] 아두이노 센서(온습도/불꽃) 통신 단절!")
-                self.telemetry_handler.update_sensor_health(False)
-                self.status_handler.update_led_color("yellow")
+                self.logging_handler.append_log(
+                    "[경고] 아두이노 센서(온습도/불꽃) 통신 단절!"
+                )
+
+                self.telemetry_handler.update_sensor_health("error")
+                self.status_handler.update_led_color("green")
+
                 self.sensor_error_logged = True
+
         else:
+            # 센서 데이터 정상 수신
             if self.sensor_error_logged:
-                self.logging_handler.append_log("[안내] 아두이노 센서 통신이 복구되었습니다.")
-                self.telemetry_handler.update_sensor_health(True)
-                if not self.fire_alert_played:
-                    self.status_handler.update_led_color("gray")            
+                self.logging_handler.append_log(
+                    "[안내] 아두이노 센서 통신이 복구되었습니다."
+                )
+
                 self.sensor_error_logged = False
 
+            self.telemetry_handler.update_sensor_health("healthy")
+
+            if not self.fire_alert_played:
+                self.status_handler.update_led_color("blue")
+
+        # ==========================================================
+        # 카메라 상태
+        # ==========================================================
         if camera_disconnected:
             if not self.camera_error_logged:
-                self.logging_handler.append_log("[경고] 카메라 영상 수신 단절!")
-                self.status_handler.update_led_color("purple")
+                self.logging_handler.append_log(
+                    "[경고] 카메라 영상 수신 단절!"
+                )
+
+                self.status_handler.update_led_color("green")
                 self.camera_error_logged = True
+
         else:
             if self.camera_error_logged:
-                self.logging_handler.append_log("[안내] 카메라 영상 수신이 복구되었습니다.")
+                self.logging_handler.append_log(
+                    "[안내] 카메라 영상 수신이 복구되었습니다."
+                )
+
                 if not self.fire_alert_played:
-                    self.status_handler.update_led_color("gray")  
+                    self.status_handler.update_led_color("blue")
+
                 self.camera_error_logged = False
 
     def heartbeat_callback(self, msg):
@@ -345,6 +383,8 @@ class MainROSNode(Node):
 
     def temp_callback(self, msg):
         self.last_temp_time = time.time()
+        self.sensor_ever_connected = True
+
         self.current_temp = msg.data
         self.status_handler.update_temperature(msg.data)
         self.status_handler.receive_heartbeat()
@@ -358,6 +398,8 @@ class MainROSNode(Node):
 
     def humid_callback(self, msg):
         self.last_temp_time = time.time()
+        self.sensor_ever_connected = True
+
         self.current_humid = msg.data
         self.status_handler.update_humidity(msg.data)
         self.status_handler.receive_heartbeat()
@@ -384,6 +426,8 @@ class MainROSNode(Node):
 
     def fire_callback(self, msg):
         self.last_fire_time = time.time()
+        self.sensor_ever_connected = True
+
         current_time = time.strftime("%Y-%m-%d %H:%M:%S")
         self.status_handler.receive_heartbeat()
 
@@ -405,7 +449,7 @@ class MainROSNode(Node):
     def handle_fire_cleared(self):
         self.ui.fire_dialog.hide()
         self.publish_estop(False)
-        self.status_handler.update_led_color("gray")
+        self.status_handler.update_led_color("blue")
         if not self.resume_patrol_client.wait_for_service(timeout_sec=1.0):
             self.logging_handler.append_log("[에러] 순찰 재개 서비스를 찾을 수 없습니다! (/gui/resume_patrol)")
         else:
