@@ -322,7 +322,6 @@ class RobotStateManager(Node):
                     self.call_start_patrol(self.current_route_id)
 
             case RobotState.RETURN_HOME:
-                self._cancel_current_task()
                 self.call_start_docking()
 
             case RobotState.EMERGENCY_STOP:
