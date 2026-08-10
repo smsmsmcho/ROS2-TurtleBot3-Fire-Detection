@@ -1,6 +1,7 @@
 build/
 install/
 log/
+inspection_logs/
 __pycache__/
 *.pyc
 .vscode/

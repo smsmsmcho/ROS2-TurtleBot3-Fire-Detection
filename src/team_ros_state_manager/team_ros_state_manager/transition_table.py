@@ -260,6 +260,14 @@ TRANSITIONS = {
         RobotState.CHARGING,
         Event.CHARGING_COMPLETED,
     ): RobotState.STANDBY,
+    (
+        RobotState.CHARGING,
+        Event.START_PATROL,
+    ): RobotState.PATROL,
+    (
+        RobotState.CHARGING,
+        Event.ADMIN_REMOTE,
+    ): RobotState.REMOTE_CONTROL,
     # ==========================================================
     # ERROR
     #
