@@ -115,7 +115,7 @@ TRANSITIONS = {
     (
         RobotState.PATROL,
         Event.NAVIGATION_FAILED,
-    ): RobotState.ANOMALY_CHECK,
+    ): RobotState.WAIT_ADMIN,
     (
         RobotState.PATROL,
         Event.BATTERY_LOW,

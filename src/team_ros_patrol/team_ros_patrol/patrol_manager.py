@@ -318,9 +318,9 @@ class PatrolManager(Node):
                     break
 
                 if not move_success:
-                    self.get_logger().error(f"[PATROL] 지점 '{wp.id}' 이동 실패 -> FAILED 전환")
-                    self._set_state(PatrolState.FAILED, event=PatrolEvent.NAVIGATION_FAILED)
-                    # 실제 실패이므로 시나리오 스레드를 완전히 종료합니다.
+                    self.get_logger().error(f"[PATROL] 지점 '{wp.id}' 이동 실패 -> PAUSED 전환 및 NAVIGATION_FAILED 이벤트 발생")
+                    self._set_state(PatrolState.PAUSED, event=PatrolEvent.NAVIGATION_FAILED)
+                    # 주행 실패로 일시정지되었으므로 시나리오 스레드를 종료합니다.
                     return
 
                 # 도착 후 대기 태스크

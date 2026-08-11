@@ -263,12 +263,12 @@ class RobotStateManager(Node):
 
     def _determine_post_remote_state(self, previous_entry_state: RobotState) -> RobotState:
         """
-        원격 제어 종료(REMOTE_FINISHED) 후 진입할 차기 상태 결정 핸들러 (확장 가능)
-        1. 패트롤 중 원격 제어 진입 -> 순찰 일시 정지 후 원격 종료 시 순찰 재개(PATROL)
+        원격 제어 종료(REMOTE_FINISHED) 후 진입할 차기 상태 결정 핸들러
+        1. 패트롤 중(PATROL) 또는 관리자 대기(WAIT_ADMIN)에서 원격 제어 진입 -> 원격 종료 시 순찰 재개(PATROL)
         2. 그 외의 상태 -> STANDBY로 전환
         """
         match previous_entry_state:
-            case RobotState.PATROL:
+            case RobotState.PATROL | RobotState.WAIT_ADMIN:
                 return RobotState.PATROL
             case _:
                 return RobotState.STANDBY
