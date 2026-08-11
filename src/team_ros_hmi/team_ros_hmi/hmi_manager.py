@@ -25,9 +25,12 @@ class HmiManager(Node):
         self.declare_parameter("sound_enabled", True)
         self._sound_enabled = self.get_parameter("sound_enabled").value
         self._last_state = -1
+        self._last_patrol_event = 0
         self._last_robot_state = ""
         self._last_dock_state = ""
         self._last_waypoint_id = ""
+        self._nav_failed = False
+        self._wait_admin_announced = False
 
         # Private Publisher 생성
         self._led_pub = self.create_publisher(String, "/actuator/led", 10)
@@ -106,10 +109,39 @@ class HmiManager(Node):
         except Exception:
             pass
 
+    def _check_and_play_wait_admin_feedback(self, msg_reason: str = ""):
+        """Private Helper: WAIT_ADMIN 상태 진입 시 원인(주행 실패 여부)에 따른 시청각 피드백"""
+        if self._wait_admin_announced or self._last_robot_state != "WAIT_ADMIN":
+            return
+
+        is_nav_failed = (
+            self._nav_failed or
+            self._last_patrol_event == getattr(PatrolStatus, 'EVENT_NAVIGATION_FAILED', 2) or
+            self._last_state == getattr(PatrolStatus, 'STATE_FAILED', 5) or
+            "NAVIGATION" in msg_reason.upper() or
+            "FAILED" in msg_reason.upper()
+        )
+
+        if is_nav_failed:
+            self.get_logger().warn("[HMI] 순찰 주행 실패로 인한 관리자 제어 대기(WAIT_ADMIN) 피드백 작동!")
+            self._set_led_color("RED_BLINK")
+            self._speak_with_effect(
+                text="주행에 실패했습니다. 관리자 제어를 요청합니다.", sound_id="error"
+            )
+        else:
+            self.get_logger().warn("[HMI] 관리자 제어 대기(WAIT_ADMIN) 피드백 작동!")
+            self._set_led_color("RED_BLINK")
+            self._speak_with_effect(
+                text="관리자 제어를 요청합니다.", sound_id="warning"
+            )
+
+        self._wait_admin_announced = True
+
     def _on_patrol_status(self, msg: PatrolStatus):
         """Private Callback: 순찰 상태 변화 이벤트 수신"""
         current_state = msg.state
         current_wp = msg.current_waypoint_id
+        self._last_patrol_event = msg.event
 
         # 0. EVENT_PATROL_CANCELLED (4): 순찰 취소 이벤트가 전달된 경우
         if msg.event == 4 or msg.event == getattr(PatrolStatus, 'EVENT_PATROL_CANCELLED', 4):
@@ -179,11 +211,17 @@ class HmiManager(Node):
 
         # STATE_FAILED (5): 순찰 이상 발생
         elif current_state == PatrolStatus.STATE_FAILED and self._last_state != PatrolStatus.STATE_FAILED:
-            self.get_logger().warn("[HMI] 순찰 이상/실패 피드백 작동!")
-            self._set_led_color("RED_BLINK")
-            self._speak_with_effect(
-                text="경고! 순찰 중 이상 상태가 발생했습니다.", sound_id="error"
-            )
+            if msg.event == getattr(PatrolStatus, 'EVENT_NAVIGATION_FAILED', 2):
+                self.get_logger().warn("[HMI] 순찰 주행 실패 감지! (WAIT_ADMIN 피드백 연동)")
+                self._nav_failed = True
+                if self._last_robot_state == "WAIT_ADMIN":
+                    self._check_and_play_wait_admin_feedback()
+            else:
+                self.get_logger().warn("[HMI] 순찰 이상/실패 피드백 작동!")
+                self._set_led_color("RED_BLINK")
+                self._speak_with_effect(
+                    text="경고! 순찰 중 이상 상태가 발생했습니다.", sound_id="error"
+                )
 
         self._last_state = current_state
 
@@ -196,7 +234,16 @@ class HmiManager(Node):
 
         self.get_logger().info(f"[HMI] 전역 로봇 상태 변경 감지: {self._last_robot_state} -> {current_state}")
 
-        if current_state == "REMOTE_CONTROL":
+        if current_state != "WAIT_ADMIN":
+            self._wait_admin_announced = False
+            if current_state not in ["PATROL", "WAIT_ADMIN"]:
+                self._nav_failed = False
+
+        if current_state == "WAIT_ADMIN":
+            self._last_robot_state = current_state
+            self._check_and_play_wait_admin_feedback(msg.detailed_reason)
+
+        elif current_state == "REMOTE_CONTROL":
             self.get_logger().info("[HMI] 원격 제어(REMOTE_CONTROL) 피드백 작동!")
             self._set_led_color("CYAN_BLINK")
             self._speak(text="원격 제어 모드가 시작되었습니다.")
