@@ -44,15 +44,17 @@ class NetworkSafetyMonitor(Node):
         self.create_subscription(Empty, "/web_heartbeat", self._on_heartbeat, 10)
         self.heartbeat_timeout = float(self.get_parameter("heartbeat_timeout_sec").value or 3.0)
 
-        # 연속 실패 카운터 및 상태 플래그
+        # 연속 실패 카운터, 상태 플래그 및 시작 초기 유예 시간
         self.fail_count = 0
         self.max_fail = int(self.get_parameter("timeout_count").value or 3)
         self._is_disconnected = False
+        self.start_time = self.get_clock().now()
+        self.startup_grace_period_sec = 5.0  # 부팅/초기화 시 무조건 유예 5초
 
         check_interval = float(self.get_parameter("check_interval_sec").value or 1.0)
         self.timer = self.create_timer(check_interval, self._on_check_network)
 
-        self.get_logger().info("NetworkSafetyMonitor 모니터 노드가 시작되었습니다.")
+        self.get_logger().info("NetworkSafetyMonitor 모니터 노드가 시작되었습니다. (초기 유예시간 5초)")
 
     def _on_heartbeat(self, msg: Empty):
         """외부에서 /web_heartbeat 토픽이 오면 타임스탬프 갱신"""
@@ -65,14 +67,18 @@ class NetworkSafetyMonitor(Node):
             self._publish_hmi_and_led("NETWORK_NORMAL", "BLUE_ON", 1)
 
     def _on_check_network(self):
-        
+        # 노드 시작 후 초기 유예 시간 체크 (Wi-Fi 연결 지연 방지)
+        uptime = (self.get_clock().now() - self.start_time).nanoseconds / 1e9
+        in_grace_period = uptime < self.startup_grace_period_sec
+
         use_heartbeat_check = self.get_parameter("use_heartbeat_check").value
 
         if use_heartbeat_check:
             # 1) 하트비트 기반 모니터링 (핑 실행 안함!)
             if self.last_heartbeat_time is None:
-                self.fail_count += 1
-                self.get_logger().warn(f"웹 하트비트 미수신 상태 (연속 실패 {self.fail_count}/{self.max_fail})")
+                if not in_grace_period:
+                    self.fail_count += 1
+                    self.get_logger().warn(f"웹 하트비트 미수신 상태 (연속 실패 {self.fail_count}/{self.max_fail})")
             else:
                 elapsed = (self.get_clock().now() - self.last_heartbeat_time).nanoseconds / 1e9
                 if elapsed > self.heartbeat_timeout:
@@ -93,14 +99,16 @@ class NetworkSafetyMonitor(Node):
                 target = get_default_gateway_ip()
 
             if not target:
-                self.fail_count += 1
-                self.get_logger().warn(f"네트워크 게이트웨이 탐지 불가 (연속 실패 {self.fail_count}/{self.max_fail})")
+                if not in_grace_period:
+                    self.fail_count += 1
+                    self.get_logger().warn(f"네트워크 게이트웨이 탐지 불가 (연속 실패 {self.fail_count}/{self.max_fail})")
             else:
                 try:
                     res = subprocess.run(
-                        ["ping", "-c", "1", "-W", "1", target],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
+                        ["ping", "-c", "2", "-W", "2", target],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
                     )
                     if res.returncode == 0:
                         self.fail_count = 0
@@ -109,11 +117,18 @@ class NetworkSafetyMonitor(Node):
                             self.get_logger().info(f"네트워크 핑 정상 복구 (IP: {target})")
                             self._publish_hmi_and_led("NETWORK_NORMAL", "BLUE_ON", 1)
                     else:
-                        self.fail_count += 1
-                        self.get_logger().warn(f"핑 응답 없음: {target} (연속 실패 {self.fail_count}/{self.max_fail})")
+                        if not in_grace_period:
+                            self.fail_count += 1
+                            err_detail = res.stderr.strip() if res.stderr else "응답 없음"
+                            self.get_logger().warn(f"핑 실패 ({target}: {err_detail}) (연속 실패 {self.fail_count}/{self.max_fail})")
                 except Exception as e:
-                    self.fail_count += 1
-                    self.get_logger().error(f"핑 전송 예외 발생: {e}")
+                    if not in_grace_period:
+                        self.fail_count += 1
+                        self.get_logger().error(f"핑 전송 예외 발생: {e}")
+
+        # 유예 기간 중에는 실패 카운트 리셋
+        if in_grace_period:
+            self.fail_count = 0
 
         # 3) 연속 실패 시 CONNECTION_LOST 이벤트 발급 (1회만 발급)
         if self.fail_count >= self.max_fail and not self._is_disconnected:
