@@ -40,7 +40,7 @@ class RobotStateManager(Node):
         if not self.has_parameter("use_sim_time"):
             self.declare_parameter("use_sim_time", False)
         if not self.has_parameter("low_battery_threshold"):
-            self.declare_parameter("low_battery_threshold", 40.0)
+            self.declare_parameter("low_battery_threshold", 35.0)
 
         # FSM
         self.fsm = RobotStateMachine()
@@ -264,8 +264,8 @@ class RobotStateManager(Node):
     def _on_battery_state(self, percentage: float):
         low_threshold = float(self.get_parameter("low_battery_threshold").value)
 
-        # 복구 히스테리시스 (임계값 + 10% 초과 시 리셋)
-        if percentage > (low_threshold + 10.0):
+        # 복구 히스테리시스 (임계값 + 5% 초과 시 리셋)
+        if percentage > (low_threshold + 5.0):
             self._battery_low_triggered = False
 
         # 배터리 저전량 조건 판단 (퍼센트 기준)
@@ -357,7 +357,7 @@ class RobotStateManager(Node):
                     self._cancel_docking_task()
 
             case RobotState.RETURN_HOME:
-                self.get_logger().info("RETURN_HOME 상태 진입: 기존 작업 취소 후 충전/도킹 서비스 호출")
+                self.get_logger().info("RETURN_HOME 상태 진입: 순찰 취소 완료 후 충전/도킹 서비스 순차 호출")
                 if previous_state == RobotState.PATROL and self._battery_low_triggered:
                     self.state_publisher.update_detailed_reason("BATTERY_LOW_RETURN")
                 elif previous_state == RobotState.PATROL:
@@ -365,8 +365,7 @@ class RobotStateManager(Node):
                 else:
                     self.state_publisher.update_detailed_reason("ADMIN_RETURN_HOME")
 
-                self._cancel_current_task()
-                self.call_start_docking()
+                self._cancel_patrol_and_start_docking()
 
             case RobotState.EMERGENCY_STOP:
                 self._cancel_current_task()
@@ -426,6 +425,21 @@ class RobotStateManager(Node):
         if self.cancel_docking_client.wait_for_service(timeout_sec=0.5):
             req = Trigger.Request()
             self.cancel_docking_client.call_async(req)
+
+    def _cancel_patrol_and_start_docking(self):
+        """순찰 작업 취소 완료를 비동기로 기다린 후 충전/도킹 서비스(/start_docking)를 순차적으로 개시"""
+        self.get_logger().info("순찰 작업 취소 완료 후 도킹(/start_docking) 순차 진행...")
+        if self.cancel_patrol_client.wait_for_service(timeout_sec=0.5):
+            req = Trigger.Request()
+            fut = self.cancel_patrol_client.call_async(req)
+
+            def _on_cancel_done(f):
+                self.get_logger().info("✅ Patrol cancel 완료 -> 도킹(/start_docking) 서비스 개시")
+                self.call_start_docking()
+
+            fut.add_done_callback(_on_cancel_done)
+        else:
+            self.call_start_docking()
 
     def _cancel_current_task_and_return_start(self):
         """순찰 작업 취소 완료를 비동기로 기다린 후 시작점 자율주행 복귀를 순차적으로 개시"""

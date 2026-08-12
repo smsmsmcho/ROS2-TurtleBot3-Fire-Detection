@@ -144,13 +144,14 @@ class HmiManager(Node):
         current_wp = msg.current_waypoint_id
         self._last_patrol_event = msg.event
 
-        # 0. EVENT_PATROL_CANCELLED (4): 순찰 취소 이벤트가 전달된 경우
+        # 0. EVENT_PATROL_CANCELLED (4): 순찰 취소 이벤트가 전달된 경우 (충전/귀환 이동 중이 아닐 때만 멘트 출력)
         if msg.event == 4 or msg.event == getattr(PatrolStatus, 'EVENT_PATROL_CANCELLED', 4):
-            self.get_logger().info("[HMI] 순찰 취소 피드백 작동!")
-            self._set_led_color("YELLOW_ON")
-            self._speak_with_effect(
-                text="순찰이 취소되었습니다.", sound_id="pause"
-            )
+            if self._last_robot_state not in ["RETURN_HOME", "CHARGING"]:
+                self.get_logger().info("[HMI] 순찰 취소 피드백 작동!")
+                self._set_led_color("YELLOW_ON")
+                self._speak_with_effect(
+                    text="순찰이 취소되었습니다.", sound_id="pause"
+                )
             self._last_state = current_state
             return
 
