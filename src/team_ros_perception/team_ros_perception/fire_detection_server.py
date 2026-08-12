@@ -1,6 +1,7 @@
 import os
 import time
 from datetime import datetime
+from std_msgs.msg import Bool
 
 import cv2
 import numpy as np
@@ -84,6 +85,9 @@ class FireDetectionServer(Node):
         # 가장 최근 카메라 프레임
         self.latest_frame = None
 
+        #같은 불꽃 감지여부 확인
+        self.fire_event_handled = False
+
         # ==========================================================
         # OpenCV
         # ==========================================================
@@ -91,7 +95,7 @@ class FireDetectionServer(Node):
         self.bridge = CvBridge()
 
         # ==========================================================
-        # Camera subscriber
+        # Camera subscriber & publisher
         # ==========================================================
 
         self.image_sub = self.create_subscription(
@@ -100,6 +104,8 @@ class FireDetectionServer(Node):
             self.image_callback,
             10
         )
+
+        self.fire_detected_pub = self.create_publisher(Bool,'/fire_detected',10)
 
         # ==========================================================
         # Service server
@@ -212,6 +218,10 @@ class FireDetectionServer(Node):
         if not fire_detected:
             return
 
+        # 이미 처리한 화재라면 무시
+        if self.fire_event_handled:
+            return
+
         # ----------------------------------------------------------
         # Fire detected
         # ----------------------------------------------------------
@@ -238,10 +248,15 @@ class FireDetectionServer(Node):
         if request.enable:
 
             self.detecting = True
-
+            self.fire_event_handled = False
             # 새로운 감지 세션이 시작되므로
             # 이전 cooldown은 초기화
             self.last_fire_save_time = None
+
+            msg = Bool()
+            msg.data = False
+            self.fire_detected_pub.publish(msg)
+
 
             response.success = True
             response.detecting = True
@@ -447,8 +462,13 @@ class FireDetectionServer(Node):
 
         if image_path:
 
+            self.fire_event_handled = True
             # 저장 성공했을 때만 cooldown 시작
             self.last_fire_save_time = current_time
+
+            msg = Bool()
+            msg.data = True
+            self.fire_detected_pub.publish(msg)
 
             self.get_logger().warn(
                 f'🔥 Fire image saved: {image_path}'
