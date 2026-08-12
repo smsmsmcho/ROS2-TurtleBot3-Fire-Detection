@@ -50,9 +50,21 @@ class RobotStatePublisher:
         self.timer = self.node.create_timer(1.0, self.publish_status)
 
     def _on_battery_received(self, msg: BatteryState) -> None:
-        """배터리 상세 데이터 갱신"""
-        if msg.percentage > 0.0:
-            self.battery_percentage = float(msg.percentage)
+        """배터리 상세 데이터 갱신 및 저전량 모니터링 연동"""
+        percentage = float(msg.percentage)
+
+        # 1. 0.0 ~ 1.0 비율 범위인 경우 100을 곱해 퍼센트(0~100%)로 변환
+        if 0.0 <= percentage <= 1.0:
+            percentage = percentage * 100.0
+
+        # 2. 최종 퍼센트 범위를 0.0% ~ 100.0%로 안전하게 클램핑(자르기)
+        percentage = max(0.0, min(100.0, percentage))
+
+        self.battery_percentage = percentage
+
+        # RobotStateManager 노드의 배터리 저전량 감지 메커니즘 호출
+        if hasattr(self.node, "_on_battery_state"):
+            self.node._on_battery_state(percentage)
 
     def update_detailed_reason(self, reason: str) -> None:
         self.detailed_reason = reason
@@ -82,6 +94,7 @@ class RobotStatePublisher:
         status_msg.total_waypoints = self.total_waypoints
 
         status_msg.battery_percentage = float(self.battery_percentage)
+        status_msg.is_battery_low = bool(getattr(self.node, "_battery_low_triggered", False))
         status_msg.is_error = (current_state_name == RobotState.ERROR.name)
 
         self.robot_status_pub.publish(status_msg)

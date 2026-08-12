@@ -143,8 +143,8 @@ class PatrolManager(Node):
         prev_global_state = getattr(self, '_prev_global_robot_state', None)
         self._prev_global_robot_state = new_robot_state
 
-        # 1. 순찰 이동 중(MOVING) REMOTE_CONTROL 전이 감지 시 -> 순찰 자율 일시정지 (PAUSED)
-        if new_robot_state == 'REMOTE_CONTROL' and self.state == PatrolState.MOVING:
+        # 1. 순찰 주행/대기/실패 중(IDLE, COMPLETED 제외) REMOTE_CONTROL 전이 감지 시 -> 순찰 자율 일시정지 (PAUSED)
+        if new_robot_state == 'REMOTE_CONTROL' and self.state not in [PatrolState.IDLE, PatrolState.COMPLETED]:
             self.get_logger().info('🤖 [HYBRID EVENT] 전역 로봇 상태 REMOTE_CONTROL 감지: 순찰 일시정지(PAUSED)')
             self._stop_requested = True
             if self.cancel_nav_client.wait_for_service(timeout_sec=0.2):

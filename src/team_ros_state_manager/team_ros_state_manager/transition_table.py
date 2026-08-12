@@ -22,7 +22,6 @@ from .events import Event
 GLOBAL_TRANSITIONS = {
     # 어떤 상태(ANY)에서든 해당 이벤트 발생 시 전이되는 공통 전이 규칙
     Event.CONNECTION_LOST: RobotState.RETURN_START,
-    Event.BATTERY_LOW: RobotState.RETURN_HOME,
     Event.EMERGENCY: RobotState.EMERGENCY_STOP,
     Event.SYSTEM_ERROR: RobotState.ERROR,
 }
@@ -48,10 +47,6 @@ TRANSITIONS = {
     #   │      ↓
     #   │ PATROL
     #   │
-    #   ├─ 배터리 부족
-    #   │      ↓
-    #   │ RETURN_HOME
-    #   │
     #   └─ 시스템 오류
     #          ↓
     #        ERROR
@@ -60,10 +55,6 @@ TRANSITIONS = {
         RobotState.STANDBY,
         Event.START_PATROL,
     ): RobotState.PATROL,
-    (
-        RobotState.STANDBY,
-        Event.BATTERY_LOW,
-    ): RobotState.RETURN_HOME,
     (
         RobotState.STANDBY,
         Event.ADMIN_RETURN_HOME,
