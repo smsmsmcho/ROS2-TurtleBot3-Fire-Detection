@@ -5,6 +5,7 @@ from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogI
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.substitutions import FindPackageShare
+from launch_ros.actions import Node
 
 
 def generate_launch_description():
@@ -138,7 +139,7 @@ def generate_launch_description():
         }.items()
     )
 
-    # 5. Docking 패키지 Launch 포함
+    # 6. Docking 패키지 Launch 포함
     docking_launch = IncludeLaunchDescription(
         PythonLaunchDescriptionSource([
             PathJoinSubstitution([FindPackageShare('team_ros_docking'), 'launch', 'docking.launch.py'])
@@ -146,6 +147,23 @@ def generate_launch_description():
         launch_arguments={
             'use_sim_time': use_sim_time,
         }.items()
+    )
+
+    # 7. 카메라 불꽃 감지 노드 포함
+
+    fire_detection_node = Node(
+        package='team_ros_perception',
+        executable='fire_detection_server',
+        name='fire_detection_server',
+        output='screen',
+        parameters=[
+            {
+                'image_topic': '/camera/image_raw',
+                'save_directory': '/home/csm/ros_main_project_01/fire_images',
+                'min_fire_area': 500.0,
+                'fire_save_interval': 5.0,
+            }
+        ]
     )
 
     # 실행 시작 로그 출력
@@ -179,5 +197,6 @@ def generate_launch_description():
     ld.add_action(hmi_launch)
     ld.add_action(safety_launch)
     ld.add_action(docking_launch)
+    ld.add_action(fire_detection_node)
 
     return ld

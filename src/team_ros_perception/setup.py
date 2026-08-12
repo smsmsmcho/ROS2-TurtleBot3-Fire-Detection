@@ -24,6 +24,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
+            'fire_detection_server = team_ros_perception.fire_detection_server:main',
         ],
     },
 )

@@ -19,6 +19,7 @@ from pathlib import Path
 from datetime import datetime
 from sensor_msgs.msg import Image
 from cv_bridge import CvBridge
+from team_ros_interfaces.srv import DetectFire
 
 
 from team_ros_interfaces.srv import StartPatrol, SetInitialPose, NavigateToWaypoint
@@ -81,6 +82,7 @@ class PatrolManager(Node):
         self.cancel_nav_client = self.create_client(
             Trigger, "/cancel_navigation", callback_group=self.cb_group
         )
+        self.fire_detection_client = self.create_client( DetectFire,'/detect_fire',callback_group=self.cb_group)
 
         # 주기적 상태 발행 타이머 (1.0초 간격)
         self.create_timer(1.0, self._publish_status)
@@ -279,11 +281,18 @@ class PatrolManager(Node):
 
     def _run_patrol_scenario(self):
         """순찰 시나리오 직관적인 순차 실행"""
+        fire_detection_started = False
         try:
             self.get_logger().info(
                 f"[PATROL_START] 시나리오 개시: 경로ID='{self.route.route_id}', 총 {self.route.total_count}개 지점"
             )
 
+            fire_detection_started = self._start_fire_detection()
+
+            if not fire_detection_started:
+                self.get_logger().warn(
+                    "⚠️ Fire Detection을 시작하지 못했습니다."
+                )
             # 1. AMCL 초기 위치 보정 요청 (신규 순찰 시작 시 1회만 실행)
             if self._initial_pose_needed and self.route.initial_pose:
                 init_p = self.route.initial_pose
@@ -355,6 +364,15 @@ class PatrolManager(Node):
         except Exception as e:
             self.get_logger().error(f"순찰 루프 예외 발생: {e}")
             self._set_state(PatrolState.FAILED, event=PatrolEvent.SYSTEM_ERROR)
+        finally:
+
+            if fire_detection_started:
+
+                self._stop_fire_detection()
+
+            self.get_logger().info(
+                "🔥 Fire Detection 정리 완료"
+            )
 
     def _move_to_waypoint(self, wp: Waypoint) -> bool:
         """navigation_manager 서비스(/navigate_to_waypoint)를 통한 내비게이션 위임 호출"""
@@ -441,6 +459,93 @@ class PatrolManager(Node):
         except Exception as e:
             self.get_logger().warn(f"점검 로그 저장 스킵 (하드웨어/센서 미장착 환경): {e}")
 
+
+    def _start_fire_detection(self) -> bool:
+
+        if not self.fire_detection_client.wait_for_service(timeout_sec=2.0):
+            self.get_logger().warn(
+                '/detect_fire service is not available'
+            )
+            return False
+
+        request = DetectFire.Request()
+        request.enable = True
+
+        self.get_logger().info(
+            '🔥 Fire Detection 시작 요청'
+        )
+
+        future = self.fire_detection_client.call_async(request)
+
+        while not future.done():
+
+            if self._stop_requested:
+                self.get_logger().warn(
+                    '순찰 중지 요청으로 Fire Detection 시작 요청 취소'
+                )
+                return False
+
+            time.sleep(0.05)
+
+        response = future.result()
+
+        if response is None:
+            self.get_logger().error(
+                'Fire Detection Service 응답 없음'
+            )
+            return False
+
+        if response.success:
+            self.get_logger().info(
+                f'🔥 {response.message}'
+            )
+            return True
+
+        self.get_logger().warn(
+            f'Fire Detection 시작 실패: {response.message}'
+        )
+
+        return False
+
+    def _stop_fire_detection(self) -> bool:
+
+        if not self.fire_detection_client.wait_for_service(timeout_sec=2.0):
+            self.get_logger().warn(
+                '/detect_fire service is not available'
+            )
+            return False
+
+        request = DetectFire.Request()
+        request.enable = False
+
+        self.get_logger().info(
+            '🛑 Fire Detection 종료 요청'
+        )
+
+        future = self.fire_detection_client.call_async(request)
+
+        while not future.done():
+            time.sleep(0.05)
+
+        response = future.result()
+
+        if response is None:
+            self.get_logger().error(
+                'Fire Detection Service 응답 없음'
+            )
+            return False
+
+        if response.success:
+            self.get_logger().info(
+                f'🛑 {response.message}'
+            )
+            return True
+
+        self.get_logger().warn(
+            f'Fire Detection 종료 실패: {response.message}'
+        )
+
+        return False
 
     def _publish_status(self, event: PatrolEvent = PatrolEvent.NONE):
         try:

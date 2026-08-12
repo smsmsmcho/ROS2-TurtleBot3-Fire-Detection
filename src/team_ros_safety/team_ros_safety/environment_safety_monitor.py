@@ -23,6 +23,7 @@ class EnvironmentSafetyMonitor(Node):
         self.declare_parameter("danger_led_code", 5)
 
         self.temperature = None
+        self.camera_fire_detected = False
         self.humidity = None
         self.flame_detected = False
         self.button_pressed = False
@@ -37,6 +38,7 @@ class EnvironmentSafetyMonitor(Node):
         self.create_subscription(Bool, "/sensor/button", self._on_button, 10)
         self.create_subscription(Float32, "/sensor/temperature", self._on_temperature, 10)
         self.create_subscription(Float32, "/sensor/humidity", self._on_humidity, 10)
+        self.create_subscription(Bool,"/fire_detected",self._on_camera_fire,10)
 
         self.stop_patrol_client = self.create_client(Trigger, "/stop_patrol")
         self.emergency_stop_client = self.create_client(Trigger,"/emergency_stop")
@@ -53,6 +55,10 @@ class EnvironmentSafetyMonitor(Node):
 
     def _mark_sensor_seen(self):
         self.last_sensor_time = self.get_clock().now()
+
+    def _on_camera_fire(self, msg):
+        self.camera_fire_detected = bool(msg.data)
+        self._mark_sensor_seen()
 
     def _on_flame(self, msg):
         self.flame_detected = bool(msg.data)
@@ -134,7 +140,7 @@ class EnvironmentSafetyMonitor(Node):
                 f"Sensor data timeout: {age:.1f}s since last update",
             )
 
-        if self.flame_count >= self.flame_threshold:
+        if self.camera_fire_detected or self.flame_count >= self.flame_threshold:
             return (
                 "FIRE",
                 "FIRE",
