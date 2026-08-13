@@ -336,6 +336,7 @@ class MainROSNode(Node):
                 self.telemetry_handler.update_sensor_health("error")
                 self.status_handler.update_led_color("gray")
 
+
                 self.sensor_error_logged = True
                 self.status_handler.update_temperature(0.0)
                 self.status_handler.update_humidity(0.0)
@@ -431,9 +432,7 @@ class MainROSNode(Node):
         if self.fire_alert_played:
             return
 
-        current_time = time.strftime("%Y-%m-%d %H:%M:%S")
-
-        self.publish_estop(True)
+        current_time = time.strftime("%Y-%m-%d %H:%M:%S")     
 
         self.logging_handler.append_log(
             "[긴급] 화재 감지! 로봇 주행을 강제 정지합니다."
