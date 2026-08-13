@@ -7,6 +7,7 @@ team_ros_state_manager - Robot State Publisher Module
   /robot_status 토픽으로 퍼블리시하는 전담 모듈입니다.
 """
 
+from collections import deque
 from rclpy.node import Node
 from sensor_msgs.msg import BatteryState
 
@@ -28,8 +29,9 @@ class RobotStatePublisher:
         self.current_waypoint_index: int = 0
         self.total_waypoints: int = 0
 
-        # 배터리 변수
+        # 배터리 변수 및 이동 평균(Moving Average) 필터 버퍼 (최근 20개 샘플)
         self.battery_percentage: float = 100.0
+        self._battery_window = deque(maxlen=20)
 
         # ----------------------------------------------------------------------
         # 1. 퍼블리셔 설정 (/robot_status)
@@ -50,9 +52,28 @@ class RobotStatePublisher:
         self.timer = self.node.create_timer(1.0, self.publish_status)
 
     def _on_battery_received(self, msg: BatteryState) -> None:
-        """배터리 상세 데이터 갱신"""
-        if msg.percentage > 0.0:
-            self.battery_percentage = float(msg.percentage)
+        """배터리 상세 데이터 갱신 (이동 평균 + 정수 반올림 가공) 및 저전량 모니터링 연동"""
+        percentage = float(msg.percentage)
+
+        # 1. 0.0 ~ 1.0 비율 범위인 경우 100을 곱해 퍼센트(0~100%)로 변환
+        if 0.0 <= percentage <= 1.0:
+            percentage = percentage * 100.0
+
+        # 2. 최종 퍼센트 범위를 0.0% ~ 100.0%로 정규화
+        raw_percentage = max(0.0, min(100.0, percentage))
+
+        # 3. 이동 평균(SMA, 윈도우 20개) 필터링으로 노이즈 흡수
+        self._battery_window.append(raw_percentage)
+        sma_percentage = sum(self._battery_window) / len(self._battery_window)
+
+        # 4. 정수 단위 반올림(round) 가공으로 깔끔한 0~100% 정수 퍼센티지 완성
+        rounded_percentage = float(round(sma_percentage))
+
+        self.battery_percentage = rounded_percentage
+
+        # RobotStateManager 노드의 배터리 저전량 감지 메커니즘 호출 (정제된 정수 수치 전달)
+        if hasattr(self.node, "_on_battery_state"):
+            self.node._on_battery_state(rounded_percentage)
 
     def update_detailed_reason(self, reason: str) -> None:
         self.detailed_reason = reason
@@ -82,6 +103,7 @@ class RobotStatePublisher:
         status_msg.total_waypoints = self.total_waypoints
 
         status_msg.battery_percentage = float(self.battery_percentage)
+        status_msg.is_battery_low = bool(getattr(self.node, "_battery_low_triggered", False))
         status_msg.is_error = (current_state_name == RobotState.ERROR.name)
 
         self.robot_status_pub.publish(status_msg)

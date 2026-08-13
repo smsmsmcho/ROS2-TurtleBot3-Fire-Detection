@@ -13,6 +13,7 @@ from team_ros_interfaces.srv import (
     StartPatrol, DispatchEvent
 )
 from team_ros_interfaces.msg import PatrolStatus
+from sensor_msgs.msg import BatteryState
 from std_msgs.msg import String, Bool, Empty
 
 from rclpy.qos import QoSProfile, DurabilityPolicy
@@ -38,12 +39,15 @@ class RobotStateManager(Node):
             self.declare_parameter("route_id", "Traj1")
         if not self.has_parameter("use_sim_time"):
             self.declare_parameter("use_sim_time", False)
+        if not self.has_parameter("low_battery_threshold"):
+            self.declare_parameter("low_battery_threshold", 35.0)
 
         # FSM
         self.fsm = RobotStateMachine()
 
         self.current_route_id = "Traj1"
         self.current_event = None
+        self._battery_low_triggered = False
 
         self._set_clients()
         self._set_publisher()
@@ -129,7 +133,7 @@ class RobotStateManager(Node):
         )
 
 
-        
+
     def _on_emergency_stop(self, request, response):
         self.get_logger().error("🚨 [EMERGENCY STOP] 비상 정지 요청 수신! 정지 및 시스템 종료를 진행합니다.")
 
@@ -157,7 +161,7 @@ class RobotStateManager(Node):
         """로봇 속도를 0으로 강제 정지"""
         for _ in range(5):
             self.cmd_vel_pub.publish(Twist())
-    
+
     def _execute_system_shutdown(self):
         """sudo shutdown -h now 명령 실행 및 상세 실패 원인 로깅"""
         self.get_logger().error("⚠️ [SHUTDOWN] Executing 'sudo -n shutdown -h now'...")
@@ -257,9 +261,30 @@ class RobotStateManager(Node):
     def on_patrol_event(self, msg):
         self._receive_event(msg.event)
 
-    def on_battery_event(self, msg):
-        if msg.low:
-            self._receive_event(Event.BATTERY_LOW)
+    def _on_battery_state(self, percentage: float):
+        low_threshold = float(self.get_parameter("low_battery_threshold").value)
+
+        # 복구 히스테리시스 (임계값 + 5% 초과 시 리셋)
+        if percentage > (low_threshold + 5.0):
+            self._battery_low_triggered = False
+
+        # 배터리 저전량 조건 판단 (퍼센트 기준)
+        is_low = (0.0 < percentage <= low_threshold)
+
+        if is_low and not self._battery_low_triggered:
+            self._battery_low_triggered = True
+
+            if self.fsm.state == RobotState.PATROL:
+                # 1) 순찰 중인 경우: FSM BATTERY_LOW 전이 발동 (RETURN_HOME 전이 -> 순찰 취소 및 도킹 수행)
+                self.get_logger().warn(
+                    f"⚠️ [BATTERY LOW DETECTED] 순찰 중 배터리 부족({percentage:.1f}%) 감지! "
+                    f"순찰 취소 및 RETURN_HOME 전이를 실행합니다."
+                )
+                self._dispatch_event(Event.BATTERY_LOW)
+            else:
+                self.get_logger().warn(
+                    f"⚠️ [BATTERY LOW DETECTED] 배터리 부족({percentage:.1f}%) 감지 (상태: {self.fsm.state.name})"
+                )
 
     def _determine_post_remote_state(self, previous_entry_state: RobotState) -> RobotState:
         """
@@ -279,6 +304,10 @@ class RobotStateManager(Node):
     def _dispatch_event(self, event: Event):
         self.get_logger().info(f"[EVENT] {event.name}")
 
+        # BATTERY_LOW 이벤트 발동 시 _battery_low_triggered 플래그 동기화 (외부 테스트 CLI / 디버그 서비스 호출 대응)
+        if event == Event.BATTERY_LOW:
+            self._battery_low_triggered = True
+
         # 원격 제어 진입 시 진입 전 상태 기록
         if event == Event.ADMIN_REMOTE and self.fsm.state != RobotState.REMOTE_CONTROL:
             self.remote_entry_previous_state = self.fsm.state
@@ -292,8 +321,8 @@ class RobotStateManager(Node):
             previous = self.fsm.state
             self.fsm.state = target_state
             current = target_state
-            self._publish_state()
             self.on_enter_state(current, previous)
+            self._publish_state()
             return
 
         next_state = self.fsm.get_next_state(event)
@@ -306,8 +335,8 @@ class RobotStateManager(Node):
 
         previous, current = self.fsm.dispatch(event)
         self.get_logger().info(f"[STATE] {previous.name} -> {current.name}")
-        self._publish_state()
         self.on_enter_state(current, previous)
+        self._publish_state()
 
     def _publish_state(self):
         self.state_publisher.publish_status()
@@ -328,7 +357,15 @@ class RobotStateManager(Node):
                     self._cancel_docking_task()
 
             case RobotState.RETURN_HOME:
-                self.call_start_docking()
+                self.get_logger().info("RETURN_HOME 상태 진입: 순찰 취소 완료 후 충전/도킹 서비스 순차 호출")
+                if previous_state == RobotState.PATROL and self._battery_low_triggered:
+                    self.state_publisher.update_detailed_reason("BATTERY_LOW_RETURN")
+                elif previous_state == RobotState.PATROL:
+                    self.state_publisher.update_detailed_reason("PATROL_COMPLETED_RETURN")
+                else:
+                    self.state_publisher.update_detailed_reason("ADMIN_RETURN_HOME")
+
+                self._cancel_patrol_and_start_docking()
 
             case RobotState.EMERGENCY_STOP:
                 self._cancel_current_task()
@@ -388,6 +425,21 @@ class RobotStateManager(Node):
         if self.cancel_docking_client.wait_for_service(timeout_sec=0.5):
             req = Trigger.Request()
             self.cancel_docking_client.call_async(req)
+
+    def _cancel_patrol_and_start_docking(self):
+        """순찰 작업 취소 완료를 비동기로 기다린 후 충전/도킹 서비스(/start_docking)를 순차적으로 개시"""
+        self.get_logger().info("순찰 작업 취소 완료 후 도킹(/start_docking) 순차 진행...")
+        if self.cancel_patrol_client.wait_for_service(timeout_sec=0.5):
+            req = Trigger.Request()
+            fut = self.cancel_patrol_client.call_async(req)
+
+            def _on_cancel_done(f):
+                self.get_logger().info("✅ Patrol cancel 완료 -> 도킹(/start_docking) 서비스 개시")
+                self.call_start_docking()
+
+            fut.add_done_callback(_on_cancel_done)
+        else:
+            self.call_start_docking()
 
     def _cancel_current_task_and_return_start(self):
         """순찰 작업 취소 완료를 비동기로 기다린 후 시작점 자율주행 복귀를 순차적으로 개시"""

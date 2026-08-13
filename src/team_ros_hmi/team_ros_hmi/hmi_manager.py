@@ -31,6 +31,7 @@ class HmiManager(Node):
         self._last_waypoint_id = ""
         self._nav_failed = False
         self._wait_admin_announced = False
+        self._battery_low_announced = False
 
         # Private Publisher 생성
         self._led_pub = self.create_publisher(String, "/actuator/led", 10)
@@ -143,13 +144,14 @@ class HmiManager(Node):
         current_wp = msg.current_waypoint_id
         self._last_patrol_event = msg.event
 
-        # 0. EVENT_PATROL_CANCELLED (4): 순찰 취소 이벤트가 전달된 경우
+        # 0. EVENT_PATROL_CANCELLED (4): 순찰 취소 이벤트가 전달된 경우 (충전/귀환 이동 중이 아닐 때만 멘트 출력)
         if msg.event == 4 or msg.event == getattr(PatrolStatus, 'EVENT_PATROL_CANCELLED', 4):
-            self.get_logger().info("[HMI] 순찰 취소 피드백 작동!")
-            self._set_led_color("YELLOW_ON")
-            self._speak_with_effect(
-                text="순찰이 취소되었습니다.", sound_id="pause"
-            )
+            if self._last_robot_state not in ["RETURN_HOME", "CHARGING"]:
+                self.get_logger().info("[HMI] 순찰 취소 피드백 작동!")
+                self._set_led_color("YELLOW_ON")
+                self._speak_with_effect(
+                    text="순찰이 취소되었습니다.", sound_id="pause"
+                )
             self._last_state = current_state
             return
 
@@ -226,8 +228,19 @@ class HmiManager(Node):
         self._last_state = current_state
 
     def _on_robot_status(self, msg: RobotStatus):
-        """Private Callback: 로봇 전역 FSM 상태 변화 이벤트 수신"""
+        """Private Callback: 로봇 전역 FSM 상태 변화 및 텔레메트리 수신"""
         current_state = msg.state
+
+        # 비순찰 상태(STANDBY 등) 배터리 부족 음성 안내 (StateManager의 is_battery_low 상태 플래그 관찰)
+        is_low = getattr(msg, "is_battery_low", False)
+        if is_low and current_state not in ["RETURN_HOME", "CHARGING", "EMERGENCY_STOP"]:
+            if not self._battery_low_announced:
+                self._battery_low_announced = True
+                self.get_logger().warn(f"[HMI] StateManager 배터리 부족 상태(is_battery_low=True) 감지: 음성 알림 출력")
+                self._set_led_color("YELLOW_BLINK")
+                self._speak_with_effect(text="배터리가 부족합니다. 충전이 필요합니다.", sound_id="warning")
+        elif not is_low or current_state in ["CHARGING", "RETURN_HOME"]:
+            self._battery_low_announced = False
 
         if current_state == self._last_robot_state:
             return
@@ -259,9 +272,12 @@ class HmiManager(Node):
             self._speak("시작 지점으로 복귀합니다.")
 
         elif current_state == "RETURN_HOME":
-            self.get_logger().info("[HMI] 충전 지점 이동(RETURN_HOME) 피드백 작동!")
+            self.get_logger().info(f"[HMI] 충전 지점 이동(RETURN_HOME) 피드백 작동! (사유: {msg.detailed_reason})")
             self._set_led_color("YELLOW_BLINK")
-            self._speak("충전 지점으로 이동합니다.")
+            if msg.detailed_reason == "BATTERY_LOW_RETURN":
+                self._speak("배터리가 부족하여 순찰을 취소하고 충전 지점으로 이동합니다.")
+            else:
+                self._speak("충전 지점으로 이동합니다.")
 
         self._last_robot_state = current_state
 

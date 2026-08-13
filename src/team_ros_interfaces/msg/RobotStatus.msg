@@ -14,5 +14,6 @@ uint32 total_waypoints
 
 # 전원 및 배터리
 float32 battery_percentage
+bool is_battery_low
 
 bool is_error
