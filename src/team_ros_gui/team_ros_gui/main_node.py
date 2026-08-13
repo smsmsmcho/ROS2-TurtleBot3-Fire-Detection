@@ -99,7 +99,7 @@ class MainROSNode(Node):
         self.humid_sub = self.create_subscription(Float32, '/sensor/humidity', self.humid_callback, 10)
         self.flame_sub = self.create_subscription(Bool, '/sensor/flame', self.fire_callback, 10)
         self.sub_patrol_status = self.create_subscription(PatrolStatus, '/patrol_status', self.patrol_status_callback, 10)
-
+        self.fire_detected_sub = self.create_subscription(Bool,'/fire_detected',self.fire_detected_callback,10)
         self.ui.btn_clear_fire.clicked.connect(self.handle_fire_cleared)
 
     def handle_remote_mode_toggle(self, checked):
@@ -182,6 +182,7 @@ class MainROSNode(Node):
         if msg.state == 4:
             self.current_progress = 100
             self.status_handler.update_progress(100)
+            self.status_handler.update_led_color("gray")
             return
 
         if msg.total_waypoints > 0:
@@ -333,9 +334,11 @@ class MainROSNode(Node):
                 )
 
                 self.telemetry_handler.update_sensor_health("error")
-                self.status_handler.update_led_color("green")
+                self.status_handler.update_led_color("gray")
 
                 self.sensor_error_logged = True
+                self.status_handler.update_temperature(0.0)
+                self.status_handler.update_humidity(0.0)
 
         else:
             # 센서 데이터 정상 수신
@@ -424,25 +427,40 @@ class MainROSNode(Node):
             self.logging_handler.append_log(f"[알림] {msg.state}")
             self.last_robot_state = msg.state
 
+    def handle_fire_detected(self):
+        if self.fire_alert_played:
+            return
+
+        current_time = time.strftime("%Y-%m-%d %H:%M:%S")
+
+        self.publish_estop(True)
+
+        self.logging_handler.append_log(
+            "[긴급] 화재 감지! 로봇 주행을 강제 정지합니다."
+        )
+
+        with open("event_log.txt", "a", encoding="utf-8") as f:
+            f.write(
+                f"[{current_time}] FIRE_EVENT : 화재 발생\n"
+            )
+
+        self.status_handler.update_led_color("red")
+        self.ui.fire_dialog.show()
+
+        self.fire_alert_played = True
+
     def fire_callback(self, msg):
         self.last_fire_time = time.time()
         self.sensor_ever_connected = True
 
-        current_time = time.strftime("%Y-%m-%d %H:%M:%S")
         self.status_handler.receive_heartbeat()
 
-        if msg.data == True:
+        if msg.data:
             self.fire_detect_count += 1
 
             if self.fire_detect_count >= 5:
-                if not self.fire_alert_played:
-                    self.publish_estop(True)
-                    self.logging_handler.append_log("[긴급] 화재 감지! 로봇 주행을 강제 정지합니다.")
-                    with open("event_log.txt", "a", encoding="utf-8") as f:
-                        f.write(f"[{current_time}] FIRE_EVENT : 화재 발생\n")
-                    self.status_handler.update_led_color("red")
-                    self.ui.fire_dialog.show()
-                    self.fire_alert_played = True
+                self.handle_fire_detected()
+
         else:
             self.fire_detect_count = 0
 
@@ -462,6 +480,17 @@ class MainROSNode(Node):
         with open("event_log.txt", "a", encoding="utf-8") as f:
             f.write(f"[{current_time}] FIRE_EVENT_CLEARED : 관리자 확인 완료 및 순찰 재개\n")
         self.fire_alert_played = False
+        self.fire_detect_count = 0
+
+
+    def fire_detected_callback(self, msg: Bool):
+        if msg.data:
+            # 카메라에서 화재 감지 → 즉시 긴급정지
+            self.handle_fire_detected()
+
+        else:
+            # 카메라에서 화재 감지 해제
+            self.handle_fire_cleared()
 
     def resume_patrol_callback(self, future):
         try:
