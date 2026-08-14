@@ -1,36 +1,42 @@
 """
 patrol_task_node.py
-team_ros_patrol.patrol_task - Patrol Task Node (ROS 2 Adapter)
+team_ros_patrol.patrol_task - Patrol Task Execution ROS 2 Node
 ======================================================================
-- 경유지 도착 후 수행할 다양한 점검/감시 작업(태스크)을 전담하는 ROS 2 노드입니다.
-- 센서 토픽(/sensor/flame, /sensor/temperature, /sensor/humidity, /camera/image_raw)을 구독하여 상태를 유지하고,
-  WaypointTask.srv 서비스 요청 수신 시 WaypointTaskProcessor로 위임합니다.
+- Waypoint 도착 후 대기/촬영 등 세부 작업 요청(/execute_waypoint_task)을 받아 처리하는 전담 노드입니다.
+- wp8 집중 감시/불꽃 탐지 태스크는 team_ros_perception의 FireDetectManager 노드(/detect_fire 서비스)로 전적으로 위임합니다.
 """
 
+import time
 import rclpy
 from rclpy.node import Node
-from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
-from std_msgs.msg import Bool, Float32
+from rclpy.callback_groups import ReentrantCallbackGroup
 from sensor_msgs.msg import Image
+from std_msgs.msg import Bool, String, Float32
 from geometry_msgs.msg import Twist
 from cv_bridge import CvBridge
+import cv2
 
-from team_ros_interfaces.srv import WaypointTask
+from team_ros_interfaces.srv import WaypointTask, DetectFire
 from .waypoint_task_processor import WaypointTaskProcessor
 
 
 class PatrolTaskNode(Node):
-    """경유지 태스크 수행 전담 ROS 2 노드 (어댑터 역할)"""
+    """경유지 도착 후 세부 태스크 수행 ROS 2 노드"""
 
     def __init__(self):
         super().__init__("patrol_task_node")
 
+        # 멀티스레드 콜백 그룹 설정 (병렬 처리 지원)
         self.cb_group = ReentrantCallbackGroup()
         self.bridge = CvBridge()
 
         # 세부 태스크 처리기 (의존성 주입)
         self.task_processor = WaypointTaskProcessor(logger_callback=self.get_logger().info)
+
+        # ROS 2 파라미터: 카메라 상하반전(flip_camera) 설정 (기본값 True)
+        self.declare_parameter("flip_camera", True)
+        self.flip_camera = bool(self.get_parameter("flip_camera").value)
 
         # 센서 데이터 상태 관리
         self.current_temperature = 0.0
@@ -38,14 +44,18 @@ class PatrolTaskNode(Node):
         self.current_flame = False
         self.latest_image = None
 
-        # 센서 구독 설정 (MultiThreadedExecutor 병렬 수신을 위해 ReentrantCallbackGroup 적용)
+        # 센서 구독 설정
         self.create_subscription(Bool, "/sensor/flame", self._flame_callback, 10, callback_group=self.cb_group)
         self.create_subscription(Float32, "/sensor/temperature", self._temperature_callback, 10, callback_group=self.cb_group)
         self.create_subscription(Float32, "/sensor/humidity", self._humidity_callback, 10, callback_group=self.cb_group)
         self.create_subscription(Image, "/camera/image_raw", self._image_callback, 10, callback_group=self.cb_group)
 
-        # 로봇 조종 발행자
-        self.cmd_vel_pub = self.create_publisher(Twist, "/cmd_vel", 10)
+        # FireDetectManager 노드(/detect_fire) 서비스 클라이언트
+        self.detect_fire_client = self.create_client(
+            DetectFire,
+            "/detect_fire",
+            callback_group=self.cb_group,
+        )
 
         # WaypointTask 서비스 서버
         self.task_service = self.create_service(
@@ -55,7 +65,7 @@ class PatrolTaskNode(Node):
             callback_group=self.cb_group,
         )
 
-        self.get_logger().info("PatrolTaskNode가 성공적으로 기동되었습니다.")
+        self.get_logger().info(f"PatrolTaskNode가 성공적으로 기동되었습니다. (flip_camera={self.flip_camera})")
 
     def _flame_callback(self, msg: Bool):
         self.current_flame = msg.data
@@ -68,7 +78,10 @@ class PatrolTaskNode(Node):
 
     def _image_callback(self, msg: Image):
         try:
-            self.latest_image = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
+            frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
+            if self.flip_camera:
+                frame = cv2.flip(frame, -1)
+            self.latest_image = frame
         except Exception as e:
             self.get_logger().error(f"이미지 변환 실패: {e}")
 
@@ -82,11 +95,29 @@ class PatrolTaskNode(Node):
     def _get_latest_image(self):
         return self.latest_image
 
-    def _publish_cmd_vel(self, linear_x: float, angular_z: float):
-        twist = Twist()
-        twist.linear.x = float(linear_x)
-        twist.angular.z = float(angular_z)
-        self.cmd_vel_pub.publish(twist)
+    def _call_detect_fire_service(self) -> tuple[bool, bool, str]:
+        """FireDetectManager 노드의 /detect_fire 서비스를 동기식(wait) 호출"""
+        if not self.detect_fire_client.wait_for_service(timeout_sec=3.0):
+            self.get_logger().error("/detect_fire 서비스 서버(FireDetectManager 노드)가 응답하지 않습니다.")
+            return False, False, "Service client unavailable"
+
+        req = DetectFire.Request()
+        req.enable = True
+
+        future = self.detect_fire_client.call_async(req)
+        # 서비스 완료 대기 (최대 30초)
+        start_wait = time.time()
+        while rclpy.ok() and (time.time() - start_wait) < 30.0:
+            if future.done():
+                try:
+                    res = future.result()
+                    return res.success, res.detecting, res.message
+                except Exception as e:
+                    self.get_logger().error(f"/detect_fire 서비스 호출 예외: {e}")
+                    return False, False, str(e)
+            time.sleep(0.1)
+
+        return False, False, "Service call timeout"
 
     def handle_execute_waypoint_task(self, request, response) -> WaypointTask.Response:
         wp_id = request.waypoint_id
@@ -94,13 +125,13 @@ class PatrolTaskNode(Node):
 
         self.get_logger().info(f"===> [TASK SERVICE] 수신: waypoint_id='{wp_id}', task_type={task_type}")
 
-        # 비즈니스 로직을 WaypointTaskProcessor로 전담 위임
+        # 비즈니스 로직을 WaypointTaskProcessor로 위임
         success, message = self.task_processor.process_task(
             wp_id=wp_id,
             task_type=task_type,
             sensor_data=self._get_sensor_data(),
             latest_image_supplier=self._get_latest_image,
-            cmd_vel_publisher=self._publish_cmd_vel,
+            fire_detect_service_caller=self._call_detect_fire_service,
         )
 
         response.success = success
@@ -111,7 +142,7 @@ class PatrolTaskNode(Node):
 def main(args=None):
     rclpy.init(args=args)
     node = PatrolTaskNode()
-    executor = MultiThreadedExecutor()
+    executor = MultiThreadedExecutor(num_threads=4)
     executor.add_node(node)
 
     try:
@@ -121,7 +152,3 @@ def main(args=None):
     finally:
         node.destroy_node()
         rclpy.shutdown()
-
-
-if __name__ == "__main__":
-    main()

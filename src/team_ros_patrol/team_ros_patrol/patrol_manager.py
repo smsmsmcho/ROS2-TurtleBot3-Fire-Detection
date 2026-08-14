@@ -240,16 +240,10 @@ class PatrolManager(Node):
 
     def _run_patrol_scenario(self):
         """순찰 시나리오 직관적인 순차 실행"""
-        fire_detection_started = False
         try:
             self.get_logger().info(
                 f"[PATROL_START] 시나리오 개시: 경로ID='{self.route.route_id}', 총 {self.route.total_count}개 지점"
             )
-
-            fire_detection_started = self._start_fire_detection()
-
-            if not fire_detection_started:
-                self.get_logger().warn("⚠️ Fire Detection을 시작하지 못했습니다.")
 
             # 1. AMCL 초기 위치 보정 요청 (신규 순찰 시작 시 1회만 실행)
             if self._initial_pose_needed and self.route.initial_pose:
@@ -291,14 +285,21 @@ class PatrolManager(Node):
                 self._set_state(PatrolState.EXECUTING_TASK)
                 task_success = self._execute_waypoint_task(wp)
 
-                if self._stop_requested:
+                # 태스크 종료 직후 항상 다음 경유지로 인덱스를 사전 전진!
+                has_next = self.route.advance()
+
+                if self._stop_requested or not task_success:
+                    if not task_success:
+                        self.get_logger().warn(f"[PATROL] 지점 '{wp.id}' 화재 감지/비상 중단 -> 순찰 일시정지(PAUSED) 및 원격제어 대기 (HAZARD_DETECTED)")
+                        self._stop_requested = True
+                        self._set_state(PatrolState.PAUSED, event=PatrolEvent.HAZARD_DETECTED)
                     break
 
-                if not self.route.advance():
+                if not has_next:
                     self.get_logger().info("[PATROL] 모든 지점 이동 완료!")
                     break
 
-            if not self._stop_requested:
+            if not self._stop_requested and self.state != PatrolState.PAUSED:
                 self.get_logger().info("[PATROL] 순찰 완수 -> COMPLETED 전이")
                 self._set_state(PatrolState.COMPLETED, event=PatrolEvent.PATROL_FINISHED)
                 time.sleep(1.0)
@@ -308,7 +309,7 @@ class PatrolManager(Node):
 
         except Exception as e:
             self.get_logger().error(f"순찰 루프 예외 발생: {e}")
-            self._set_state(PatrolState.FAILED, event=PatrolEvent.SYSTEM_ERROR)
+            self._set_state(PatrolState.FAILED, event=PatrolEvent.TASK_FAILED)
         finally:
             if fire_detection_started:
                 self._stop_fire_detection()

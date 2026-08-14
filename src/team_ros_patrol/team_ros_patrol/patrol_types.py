@@ -33,6 +33,7 @@ class PatrolEvent(IntEnum):
     NAVIGATION_FAILED = 2  # Waypoint 이동 중 실패 발생
     TASK_FAILED = 3  # 지점 태스크(사진 촬영 등) 수행 중 실패 발생
     PATROL_CANCELLED = 4  # 사용자 취소에 의해 순찰 중단됨
+    HAZARD_DETECTED = 5  # 불꽃/위험 요인 감지로 인한 비상 안전 일시정지 (PAUSED 전이)
 
 
 class WaypointTaskType(IntEnum):
@@ -53,8 +54,8 @@ class Waypoint:
         x (float): Map 프레임 기준 X 좌표
         y (float): Map 프레임 기준 Y 좌표
         yaw (float): Target Orientation (Yaw angle in radians)
-        # task_type (WaypointTaskType): 도착 후 수행할 작업 종류
-        # task_param (float): 작업 파라미터 (예: WAIT_DURATION의 경우 대기 초)
+        task_type (WaypointTaskType): 도착 후 수행할 작업 종류
+        task_param (float): 작업 파라미터 (예: WAIT_DURATION의 경우 대기 초)
     """
 
     id: str
