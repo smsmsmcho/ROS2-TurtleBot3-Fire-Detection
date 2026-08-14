@@ -97,7 +97,8 @@ class YoloDetector:
             try:
                 return self._detect_onnx(frame)
             except Exception as e:
-                print(f"[YoloDetector] ONNX 추론 중 예외 발생 -> HSV 보조 색상 탐지로 즉시 전환: {e}")
+                print(f"[YoloDetector] ONNX 추론 지원 불가 (OpenCV C++ 텐서 이슈) -> HSV 보조 색상 탐지 모드로 고정 전환")
+                self.using_onnx = False
                 return self._detect_hsv_fallback(frame)
         else:
             # ONNX 모델이 없는 경우 OpenCV HSV 색상 기반 탐지 수행

@@ -105,9 +105,9 @@ class PatrolTaskNode(Node):
         req.enable = True
 
         future = self.detect_fire_client.call_async(req)
-        # 서비스 완료 대기 (최대 30초)
+        # 서비스 완료 대기 (탐색 18초 + 조준 15초 포함 최대 60초)
         start_wait = time.time()
-        while rclpy.ok() and (time.time() - start_wait) < 30.0:
+        while rclpy.ok() and (time.time() - start_wait) < 60.0:
             if future.done():
                 try:
                     res = future.result()

@@ -311,9 +311,7 @@ class PatrolManager(Node):
             self.get_logger().error(f"순찰 루프 예외 발생: {e}")
             self._set_state(PatrolState.FAILED, event=PatrolEvent.TASK_FAILED)
         finally:
-            if fire_detection_started:
-                self._stop_fire_detection()
-
+            self._stop_fire_detection()
             self.get_logger().info("🔥 Fire Detection 정리 완료")
 
     def _move_to_waypoint(self, wp: Waypoint) -> bool:

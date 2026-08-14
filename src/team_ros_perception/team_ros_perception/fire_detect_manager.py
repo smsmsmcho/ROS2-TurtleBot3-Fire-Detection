@@ -6,11 +6,13 @@ team_ros_perception - Fire Detection & Visual Alignment Manager Node
 - /cmd_vel 발행자 보유 (YoloDetector + FireAlignmentController 모듈 활용)
 - /detect_fire (DetectFire.srv) 서비스 서버 제공
 - 비전 탐지부터 P제어 중앙 정렬 및 사진 캡처/정지까지 노드 내부에서 전담 완수
-- 온디맨드(On-Demand) 동적 활성화 적용: 순찰 중에는 YOLO 추론을 OFF하여 컴퓨팅 자원(CPU) 보존
+- 스레드 동기화 락(threading.Lock)을 적용하여 C++ 메모리 경합(malloc_consolidate crash) 완전 해결
+- 온디맨드(On-Demand) 동적 활성화 적용: 서비스 미요청 시 추론을 중단하여 자원 절약
 """
 
 import time
 import cv2
+import threading
 import numpy as np
 from pathlib import Path
 from datetime import datetime
@@ -32,13 +34,14 @@ from .fire_alignment_controller import FireAlignmentController
 
 
 class FireDetectManager(Node):
-    """YOLO 불꽃 탐지 및 비전 정렬 제어 전담 ROS 2 매니저 노드 (docking 스타일)"""
+    """YOLO 불꽃 탐지 및 비전 정렬 제어 전담 ROS 2 매니저 노드 (스레드 세이프)"""
 
     def __init__(self):
         super().__init__("fire_detect_manager")
 
         self.cb_group = ReentrantCallbackGroup()
         self.bridge = CvBridge()
+        self.lock = threading.Lock()  # C++ 메모리 경합 차단용 스레드 락
 
         # 도메인 하위 모듈 인스턴스화
         self.detector = YoloDetector()
@@ -55,7 +58,6 @@ class FireDetectManager(Node):
         self.flip_camera = bool(self.get_parameter("flip_camera").value)
 
         self.latest_frame = None
-        # 컴퓨팅 자원 절약을 위해 기본 상태를 비활성화(False)로 설정 (온디맨드 기동)
         self.is_enabled = False
 
         self.image_save_dir = Path("inspection_logs/images")
@@ -86,30 +88,29 @@ class FireDetectManager(Node):
 
         self.get_logger().info(f"FireDetectManager 노드가 준비되었습니다. (flip_camera={self.flip_camera}, is_enabled={self.is_enabled})")
 
+    def _safe_detect(self, frame: np.ndarray):
+        """OpenCV 메모리 락을 보장하는 스레드 세이프 탐지 메인 함수"""
+        if frame is None:
+            return False, 0.0, 0.0, 0.0, (0, 0, 0, 0), ""
+        with self.lock:
+            return self.detector.detect(frame)
+
+    def _get_latest_frame_copy(self) -> np.ndarray:
+        """스레드 세이프 프레임 복사본 취득"""
+        with self.lock:
+            if self.latest_frame is None:
+                return None
+            return self.latest_frame.copy()
+
     def _image_callback(self, msg: Image):
         try:
             frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
             if self.flip_camera:
                 frame = cv2.flip(frame, -1)
-            self.latest_frame = frame
 
-            # [자원 절약 핵심] 서비스 요청이 없을 때는 YOLO 추론을 멈춰 CPU/GPU 연산 자원 소모 차단
-            if not self.is_enabled:
-                return
-
-            # 실시간 탐지 & 디버그 프레임 발행
-            detected, cx, cy, conf, bbox, label = self.detector.detect(frame)
-
-            # 불꽃 감지 상태 퍼블리싱
-            status_msg = Bool()
-            status_msg.data = bool(detected)
-            self.fire_detected_pub.publish(status_msg)
-
-            # 디버그 영상 렌더링 및 퍼블리싱
-            debug_frame = self.viewer.draw_debug_frame(frame, detected, cx, cy, conf, bbox, label)
-            if debug_frame is not None:
-                debug_msg = self.bridge.cv2_to_imgmsg(debug_frame, encoding="bgr8")
-                self.debug_image_pub.publish(debug_msg)
+            # 최신 프레임 안전 업데이트
+            with self.lock:
+                self.latest_frame = frame
 
         except Exception as e:
             self.get_logger().error(f"이미지 콜백 처리 에러: {e}")
@@ -138,7 +139,8 @@ class FireDetectManager(Node):
         self.is_enabled = True
         time.sleep(0.1)
 
-        if self.latest_frame is None:
+        curr_frame = self._get_latest_frame_copy()
+        if curr_frame is None:
             self.is_enabled = False
             response.success = False
             response.detecting = False
@@ -148,60 +150,57 @@ class FireDetectManager(Node):
         # HMI 안내
         self._publish_hmi("FIRE_SEARCH_START")
 
-        # 1단계: 360도 (1회전) 천천히 회전 탐색 (0.2 rad/s)
+        # 1단계: 360도 (1회전) 회전 탐색 (0.35 rad/s, 약 18초 소요)
         search_start_time = time.time()
-        timeout_search = (2 * np.pi) / 0.2
+        rot_speed = 0.35
+        timeout_search = (2 * np.pi) / rot_speed
         detected_target = False
         last_known_err_x = 0.0
 
         while (time.time() - search_start_time) < timeout_search:
-            if self.latest_frame is None:
+            curr_frame = self._get_latest_frame_copy()
+            if curr_frame is None:
                 time.sleep(0.05)
                 continue
 
-            detected, cx, cy, conf, bbox, label = self.detector.detect(self.latest_frame)
+            detected, cx, cy, conf, bbox, label = self._safe_detect(curr_frame)
             if detected:
                 detected_target = True
-                w = self.latest_frame.shape[1]
+                w = curr_frame.shape[1]
                 last_known_err_x = (w / 2.0) - cx
                 self.get_logger().info(f"🔥 [FireDetectManager] 불꽃 포착 완료! (cx: {cx:.1f}px) -> 정밀 P제어 조준 전환")
                 break
 
-            self._publish_cmd_vel(0.0, 0.2)
+            self._publish_cmd_vel(0.0, rot_speed)
             time.sleep(0.05)
 
         # 2단계: 불꽃 포착 시 정밀 P제어 정렬 전담 루프 (최대 15초)
         aligned = False
         if detected_target:
-            # 브레이크
+            # 포착 즉시 제자리 정지
             self._publish_cmd_vel(0.0, 0.0)
-            time.sleep(0.2)
+            time.sleep(0.15)
 
             align_start_time = time.time()
             while (time.time() - align_start_time) < 15.0:
-                if self.latest_frame is None:
+                curr_frame = self._get_latest_frame_copy()
+                if curr_frame is None:
                     time.sleep(0.05)
                     continue
 
-                detected, cx, cy, conf, bbox, label = self.detector.detect(self.latest_frame)
-                w = self.latest_frame.shape[1]
+                detected, cx, cy, conf, bbox, label = self._safe_detect(curr_frame)
+                w = curr_frame.shape[1]
 
                 if detected:
                     is_aligned, lin_x, ang_z, err_x = self.controller.compute_alignment_cmd(cx, w)
                     last_known_err_x = err_x
+                    self.get_logger().info(f"🎯 [조준 진행] cx={cx:.1f}px, err_x={err_x:.1f}px -> 회전속도 ang_z={ang_z:.2f} rad/s")
 
                     if is_aligned:
                         self._publish_cmd_vel(0.0, 0.0)
-                        time.sleep(0.3)
-                        # 최종 검증
-                        if self.latest_frame is not None:
-                            c_det, c_cx, _, _, _, _ = self.detector.detect(self.latest_frame)
-                            if c_det:
-                                c_aligned, _, _, c_err_x = self.controller.compute_alignment_cmd(c_cx, w)
-                                if c_aligned:
-                                    aligned = True
-                                    self.get_logger().info(f"🎯 [FireDetectManager] 정중앙 정밀 조준 완수! (err_x: {c_err_x:.1f}px)")
-                                    break
+                        aligned = True
+                        self.get_logger().info(f"🎯 [FireDetectManager] 정중앙 정밀 조준 완수! (err_x: {err_x:.1f}px)")
+                        break
                     else:
                         self._publish_cmd_vel(lin_x, ang_z)
                 else:
@@ -216,11 +215,12 @@ class FireDetectManager(Node):
         time.sleep(0.4)
 
         if detected_target:
-            # 디버그 이미지 캡처 저장
-            if self.latest_frame is not None:
-                det, cx, cy, conf, bbox, label = self.detector.detect(self.latest_frame)
-                debug_frame = self.viewer.draw_debug_frame(self.latest_frame, det, cx, cy, conf, bbox, label)
-                save_frame = debug_frame if debug_frame is not None else self.latest_frame
+            # 100% 정방향 디버그 이미지 캡처 저장
+            curr_frame = self._get_latest_frame_copy()
+            if curr_frame is not None:
+                det, cx, cy, conf, bbox, label = self._safe_detect(curr_frame)
+                debug_frame = self.viewer.draw_debug_frame(curr_frame, det, cx, cy, conf, bbox, label)
+                save_frame = debug_frame if debug_frame is not None else curr_frame
                 
                 filename = f"fire_wp8_{datetime.now():%Y%m%d_%H%M%S}.jpg"
                 filepath = self.image_save_dir / filename

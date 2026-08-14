@@ -2,65 +2,60 @@
 fire_alignment_controller.py
 team_ros_perception - Fire Alignment Motion Controller
 ======================================================================
-team_ros_docking의 DockingController 스타일을 따른 모션 제어 도메인 클래스입니다.
-탐지된 불꽃/객체 중심 X좌표(center_x)와 화면 중앙 간 오차를 기반으로
-P제어 회전 속도(angular_z) 및 제어 상태를 계산합니다.
-실물 터틀봇 바퀴 마찰력 보정(0.15 rad/s) 및 P게인 기법이 적용되어 있습니다.
+100% 정방향 이미지를 전제로 동작하는 표준 ROS 2 P제어 모션 제어기입니다.
+- 불꽃이 왼쪽(cx < 320)에 있으면 err_x > 0 -> +angular_z (CCW / 좌회전) -> 불꽃이 화면 우측(320px)으로 이동
+- 불꽃이 오른쪽(cx > 320)에 있으면 err_x < 0 -> -angular_z (CW / 우회전) -> 불꽃이 화면 좌측(320px)으로 이동
+- 중앙 부근(40px 이내) 부드러운 감속으로 오버슛 및 좌우 진동 완전 방지
 """
 
 from geometry_msgs.msg import Twist
 
 
 class FireAlignmentController:
-    """불꽃 조준 정렬 모션 제어기"""
+    """불꽃 조준 정렬 모션 제어기 (정방향 프레임 전제 & 부드러운 비례제어)"""
 
     def __init__(
         self,
-        kp: float = 0.005,
-        tolerance_px: float = 30.0,
-        max_rot_speed: float = 0.40,
-        min_rot_speed: float = 0.15,
-        invert_rotation: bool = False,
+        kp: float = 0.003,
+        tolerance_px: float = 40.0,
+        max_rot_speed: float = 0.35,
+        min_rot_speed: float = 0.08,
     ):
         """
-        :param kp: P제어 비례 게인 (team_ros_docking 기준 0.005)
-        :param tolerance_px: 중앙 조준 허용 오차 (픽셀)
-        :param max_rot_speed: 최대 회전 속도 (rad/s)
-        :param min_rot_speed: 실물 터틀봇 바퀴 정지 마찰력 극복 최소 회전 속도 (0.15 rad/s)
-        :param invert_rotation: 모터 회전 방향 반전 여부 (기본값 False)
+        :param kp: P제어 비례 게인 (0.003)
+        :param tolerance_px: 중앙 조준 허용 오차 (40px)
+        :param max_rot_speed: 최대 회전 속도 (0.35 rad/s)
+        :param min_rot_speed: 바퀴 정지 마찰력 극복 최소 회전 속도 (0.08 rad/s)
         """
         self.kp = kp
         self.tolerance_px = tolerance_px
         self.max_rot_speed = max_rot_speed
         self.min_rot_speed = min_rot_speed
-        self.invert_rotation = invert_rotation
 
     def compute_alignment_cmd(self, center_x: float, frame_width: float) -> tuple[bool, float, float, float]:
         """
-        불꽃 중심 X좌표(center_x) 오차 기반 P제어 회전 속도 계산
+        정방향 프레임 기준 불꽃 중심 X좌표(center_x) 오차 기반 P제어 회전 속도 계산
         :return: (is_aligned, linear_x, angular_z, err_x)
         """
         frame_center_x = frame_width / 2.0
-        err_x = frame_center_x - center_x  # (+)면 불꽃이 왼쪽에 있으므로 좌회전, (-)면 우회전
+        err_x = frame_center_x - center_x  # (+)면 불꽃이 화면 좌측, (-)면 불꽃이 화면 우측
 
+        # 중앙 오차 범위 내 도달 시 정지
         if abs(err_x) <= self.tolerance_px:
             return True, 0.0, 0.0, err_x
 
-        # team_ros_docking 동일 제어 법칙 적용
+        # 부드러운 P비례 제어 연산
         raw_speed = self.kp * err_x
         sign = 1.0 if err_x > 0 else -1.0
 
-        # 실물 터틀봇 바퀴 마찰력을 뚫기 위한 최소 제자리 회전 속도(0.15 rad/s) 강제 보장
+        # 최소 속도 보장 (오버슛 없는 0.08 rad/s)
         angular_z = sign * max(abs(raw_speed), self.min_rot_speed)
         angular_z = max(min(angular_z, self.max_rot_speed), -self.max_rot_speed)
 
-        if self.invert_rotation:
-            angular_z = -angular_z
-
         return False, 0.0, angular_z, err_x
 
-    def get_search_rotation_cmd(self, speed: float = 0.20) -> tuple[float, float]:
-        """미탐지 시 느린 회전 탐지 속도 반환"""
+    def get_search_rotation_cmd(self, speed: float = 0.35) -> tuple[float, float]:
+        """미탐지 시 회전 탐지 속도 반환 (0.35 rad/s)"""
         return 0.0, speed
 
     def get_stop_cmd(self) -> tuple[float, float]:
