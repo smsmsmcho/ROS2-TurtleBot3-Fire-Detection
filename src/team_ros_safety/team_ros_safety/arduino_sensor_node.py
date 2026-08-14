@@ -1,4 +1,7 @@
+import time
+
 import rclpy
+from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from std_msgs.msg import Bool, Float32, Int32
 
@@ -8,6 +11,7 @@ from .serial_connection import SerialConnection
 
 
 class ArduinoSensorNode(Node):
+
     def __init__(self):
         super().__init__("arduino_sensor_node")
 
@@ -96,22 +100,41 @@ class ArduinoSensorNode(Node):
         self.get_logger().info(f"LED command sent: {led_state}")
 
     def destroy_node(self):
-        if hasattr(self, "serial_connection"):
+        if hasattr(self, "serial_connection") and self.serial_connection and self.serial_connection.is_open:
+            try:
+                # Ctrl+C 종료 시 아두이노 LED 꺼짐(0: OFF) 패킷 전송
+                packet = self.parser.build_packet_bytes(
+                    packet_id=ProtocolConst.PKT_SET_LED,
+                    payload=[0],  # 0: LED OFF
+                    sequence=self.tx_sequence,
+                )
+                self.tx_sequence = (self.tx_sequence + 1) & 0xFF
+                self.serial_connection.write(packet)
+                self.serial_connection.flush()
+                time.sleep(0.05)
+                self.get_logger().info("노드 종료: 아두이노 LED 소등(OFF) 명령 전송 완료")
+            except Exception as e:
+                self.get_logger().error(f"종료 중 LED 소등 실패: {e}")
+
             self.serial_connection.close()
+
         super().destroy_node()
 
 
 def main(args=None):
     rclpy.init(args=args)
-    node = ArduinoSensorNode()
-
+    node = None
     try:
+        node = ArduinoSensorNode()
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
-        node.destroy_node()
-        rclpy.shutdown()
+        if node is not None:
+            node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+
 
 
 if __name__ == "__main__":

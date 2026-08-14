@@ -26,6 +26,15 @@ class SerialConnection:
     def write(self, packet: bytes):
         self._serial.write(bytes(packet))
 
+    @property
+    def is_open(self) -> bool:
+        return self._serial is not None and self._serial.is_open
+
+    def flush(self):
+        if self._serial and self._serial.is_open:
+            self._serial.flush()
+
     def close(self):
         if self._serial and self._serial.is_open:
             self._serial.close()
+
