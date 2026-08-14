@@ -1,0 +1,12 @@
+# --- Request ---
+# 경유지 ID (예: "wp3", "fire_zone_1")
+string waypoint_id
+
+# 태스크 유형 (0: NONE, 1: default_task, 2: FIRE_SEARCH 등)
+uint8 task_type
+---
+# --- Response ---
+# 테스크 성공 여부
+bool success
+# 결과 설명 메시지
+string message
