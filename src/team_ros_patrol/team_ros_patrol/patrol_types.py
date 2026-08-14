@@ -40,8 +40,8 @@ class WaypointTaskType(IntEnum):
     순찰 지점 도착 후 로봇이 수행할 작업 유형
     """
     NONE = 0
-    WAIT = 1
-    TASK = 2
+    DEFAULT_TASK = 1            # 일반 지점: 센서 기록 + 사진 촬영 + 대기
+    FIRE_SEARCH_AND_ALIGN = 2   # 집중 감시 구역: 회전 + YOLO 불 탐지 + 프레임 중앙 정렬 + 캡처
 
 @dataclass
 class Waypoint:
@@ -61,5 +61,5 @@ class Waypoint:
     x: float
     y: float
     yaw: float
-    task_type: WaypointTaskType = WaypointTaskType.WAIT
-    task_param: float = 1.0
+    task_type: WaypointTaskType = WaypointTaskType.DEFAULT_TASK
+    task_param: float = 4.0

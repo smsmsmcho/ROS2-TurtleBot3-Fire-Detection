@@ -48,8 +48,19 @@ def generate_launch_description():
         }]
     )
 
+    # patrol_task_node 노드 설정
+    patrol_task_node = Node(
+        package='team_ros_patrol',
+        executable='patrol_task_node',
+        name='patrol_task_node',
+        output='screen',
+        parameters=[{
+            'use_sim_time': use_sim_time,
+        }]
+    )
+
     # 실행 시작 로그 출력
-    log_info = LogInfo(msg=['team_ros_patrol (patrol_manager) 노드를 실행합니다. (경로 ID: ', route_id, ')'])
+    log_info = LogInfo(msg=['team_ros_patrol (patrol_manager & patrol_task_node) 노드를 실행합니다. (경로 ID: ', route_id, ')'])
 
     ld = LaunchDescription()
     ld.add_action(declare_use_sim_time_cmd)
@@ -58,5 +69,6 @@ def generate_launch_description():
 
     ld.add_action(log_info)
     ld.add_action(patrol_manager_node)
+    ld.add_action(patrol_task_node)
 
     return ld
