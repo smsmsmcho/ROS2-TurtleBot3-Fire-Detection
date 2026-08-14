@@ -181,7 +181,9 @@ class EnvironmentSafetyMonitor(Node):
 
         humidity_low_percent = float(self.get_parameter("humidity_low_percent").value)
         humidity_high_percent = float(self.get_parameter("humidity_high_percent").value)
-        if self.humidity is not None and self.humidity >= humidity_high_percent:
+
+        if (self.humidity or 0.0) >= humidity_high_percent:
+
             return (
                 "HUMIDITY_HIGH",
                 "HUMIDITY_HIGH",
@@ -190,7 +192,7 @@ class EnvironmentSafetyMonitor(Node):
                 f"High humidity warning: {self.humidity:.1f}%",
             )
 
-        if self.humidity is not None and self.humidity <= humidity_low_percent:
+        if 0.0 < (self.humidity or 0.0) <= humidity_low_percent:
             return (
                 "HUMIDITY_LOW",
                 "HUMIDITY_LOW",
