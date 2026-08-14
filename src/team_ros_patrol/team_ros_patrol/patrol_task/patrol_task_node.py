@@ -16,6 +16,7 @@ from std_msgs.msg import Bool, String, Float32
 from geometry_msgs.msg import Twist
 from cv_bridge import CvBridge
 import cv2
+import numpy as np
 
 from team_ros_interfaces.srv import WaypointTask, DetectFire
 from .waypoint_task_processor import WaypointTaskProcessor
@@ -42,7 +43,7 @@ class PatrolTaskNode(Node):
         self.current_temperature = 0.0
         self.current_humidity = 0.0
         self.current_flame = False
-        self.latest_image = None
+        self.latest_image_msg = None
 
         # 센서 구독 설정
         self.create_subscription(Bool, "/sensor/flame", self._flame_callback, 10, callback_group=self.cb_group)
@@ -80,13 +81,8 @@ class PatrolTaskNode(Node):
         self.current_humidity = msg.data
 
     def _image_callback(self, msg: Image):
-        try:
-            frame = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
-            if self.flip_camera:
-                frame = cv2.flip(frame, -1)
-            self.latest_image = frame
-        except Exception as e:
-            self.get_logger().error(f"이미지 변환 실패: {e}")
+        # 이동 중 연산 자원 보호: 30FPS 실시간 변환을 지양하고 원시 메시지 참조만 가볍게 저장
+        self.latest_image_msg = msg
 
     def _get_sensor_data(self) -> dict:
         return {
@@ -95,8 +91,18 @@ class PatrolTaskNode(Node):
             "flame": self.current_flame,
         }
 
-    def _get_latest_image(self):
-        return self.latest_image
+    def _get_latest_image(self) -> np.ndarray | None:
+        """점검/촬영 필요 시점에만 온디맨드(On-Demand)로 변환 및 상하반전 처리"""
+        if self.latest_image_msg is None:
+            return None
+        try:
+            frame = self.bridge.imgmsg_to_cv2(self.latest_image_msg, desired_encoding="bgr8")
+            if self.flip_camera:
+                frame = cv2.flip(frame, -1)
+            return frame
+        except Exception as e:
+            self.get_logger().error(f"온디맨드 이미지 변환 실패: {e}")
+            return None
 
     def _call_detect_fire_service(self) -> tuple[bool, bool, str]:
         """FireDetectManager 노드의 /detect_fire 서비스를 동기식(wait) 호출"""

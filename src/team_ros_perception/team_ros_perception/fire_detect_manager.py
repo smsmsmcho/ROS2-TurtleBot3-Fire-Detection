@@ -150,10 +150,11 @@ class FireDetectManager(Node):
         # HMI 안내
         self._publish_hmi("FIRE_SEARCH_START")
 
-        # 1단계: 360도 (1회전) 회전 탐색 (0.35 rad/s, 약 18초 소요)
+        # 1단계: 360도~400도 회전 탐색 (실제 로봇 마찰/슬립 고려 24.0초 넉넉하게 부여)
         search_start_time = time.time()
         rot_speed = 0.35
-        timeout_search = (2 * np.pi) / rot_speed
+        # 실제 물리 터틀봇 바퀴 마찰로 회전속도가 ~0.28rad/s 수준이 되므로 24초 부여 (360도 완주 보장)
+        timeout_search = 24.0
         detected_target = False
         last_known_err_x = 0.0
 
