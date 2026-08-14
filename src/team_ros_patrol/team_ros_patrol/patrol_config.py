@@ -84,12 +84,12 @@ def load_patrol_config(config_path = None) -> PatrolConfig | None:
         )
 
         # 2. Waypoints 파싱 (바로 Waypoint 도메인 객체로 매핑)
-        default_task = list(WaypointTaskType)[0] if WaypointTaskType else None
+        default_task = WaypointTaskType.DEFAULT_TASK
         waypoints = []
 
         for wp in raw_data.get("waypoints", []):
             task_str = str(wp.get("task_type", ""))
-            # Enum 변환 (없을 경우 안전하게 첫 번째 기본값 사용)
+            # Enum 변환 (없을 경우 안전하게 DEFAULT_TASK 기본값 사용)
             task_enum = WaypointTaskType.__members__.get(task_str, default_task)
 
             waypoints.append(
@@ -98,7 +98,7 @@ def load_patrol_config(config_path = None) -> PatrolConfig | None:
                     x=float(wp.get("x", 0.0)),
                     y=float(wp.get("y", 0.0)),
                     yaw=float(wp.get("yaw", 0.0)),
-                    task_type=task_enum or WaypointTaskType.WAIT,
+                    task_type=task_enum or WaypointTaskType.DEFAULT_TASK,
                     task_param=float(wp.get("task_param", 1.0)),
                 )
             )

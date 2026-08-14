@@ -23,6 +23,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
     "srv/GetWaypoints.srv"
     "srv/SetRemoteControl.srv"
     "srv/DetectFire.srv"
+    "srv/WaypointTask.srv"
 
     DEPENDENCIES
     std_msgs

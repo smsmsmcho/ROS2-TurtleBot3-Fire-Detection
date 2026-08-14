@@ -2,36 +2,31 @@
 patrol_manager.py
 team_ros_patrol - Patrol Manager Node
 ======================================================================
-- 순찰 시나리오(경유지 순서 제어, 상태 관리, 대기 태스크)를 전담 관리하는 상위 노드입니다.
-- Nav2 하위 내비게이션 주행 및 초기위치 보정은 navigation_manager 서비스로 위임하여
+- 순찰 시나리오(경유지 순서 제어, 상태 관리)를 전담 관리하는 상위 오케스트레이션 노드입니다.
+- Nav2 내비게이션 주행은 navigation_manager, 지점 태스크 수행은 patrol_task_node로 위임하여
   완벽한 3계층 단일 책임 원칙(SRP)을 준수합니다.
 """
 
 import time
 import threading
 import rclpy
-import cv2
 from rclpy.node import Node
-from std_srvs.srv import Trigger
+from rclpy.callback_groups import ReentrantCallbackGroup
 from rclpy.executors import MultiThreadedExecutor
-from std_msgs.msg import Bool, Float32, String
-from pathlib import Path
-from datetime import datetime
-from sensor_msgs.msg import Image
-from cv_bridge import CvBridge
-from team_ros_interfaces.srv import DetectFire
+from std_srvs.srv import Trigger
+from std_msgs.msg import String
 
-
-from team_ros_interfaces.srv import StartPatrol, SetInitialPose, NavigateToWaypoint
+from team_ros_interfaces.srv import (
+    StartPatrol,
+    SetInitialPose,
+    NavigateToWaypoint,
+    WaypointTask,
+    DetectFire,
+)
 from team_ros_interfaces.msg import PatrolStatus, RobotStatus
 
 from .patrol_types import PatrolState, PatrolEvent, Waypoint
 from .patrol_route import PatrolRoute
-from .waypoint_task_processor import WaypointTaskProcessor
-
-
-from rclpy.callback_groups import ReentrantCallbackGroup
-from .inspection_logger import InspectionLogger
 
 
 class PatrolManager(Node):
@@ -42,39 +37,21 @@ class PatrolManager(Node):
 
         self.cb_group = ReentrantCallbackGroup()
         self.route = PatrolRoute()
-        self.logger = InspectionLogger()
-        self.task_processor = WaypointTaskProcessor(
-            capture_callback=self._request_capture_image,
-            logger_callback=self.get_logger().info,
-        )
 
         self.state = PatrolState.IDLE
         self._patrol_thread = None
         self._stop_requested = False
         self._initial_pose_needed = True
-        self.current_temperature = 0.0
-        self.current_humidity = 0.0
-        self.current_flame = False
-        self.bridge = CvBridge()
-        self.latest_image = None
-        self.image_save_dir = Path("inspection_logs/images")
-        self.image_save_dir.mkdir(parents=True, exist_ok=True)
 
-        # 통신 인터페이스 설정 (navigation_manager 서비스 클라이언트 활용)
+        # 통신 인터페이스 설정 (navigation_manager 및 patrol_task_node 서비스 클라이언트 활용)
         self._set_service()
         self.status_pub = self.create_publisher(PatrolStatus, "/patrol_status", 10)
-        self.create_subscription(Bool, "/sensor/flame", self._flame_callback, 10)
-        self.create_subscription(Float32, "/sensor/temperature", self._temperature_callback, 10)
-        self.create_subscription(Float32, "/sensor/humidity", self._humidity_callback, 10)
-        self.create_subscription(Image,"/camera/image_raw",self._image_callback,10)
         self.create_subscription(RobotStatus, "/robot_status", self._robot_status_callback, 10)
-        self.tts_pub = self.create_publisher(String,"/tts/text",10)
-
+        self.tts_pub = self.create_publisher(String, "/tts/text", 10)
 
         self.set_initial_pose_client = self.create_client(
             SetInitialPose, "/set_initial_pose", callback_group=self.cb_group
         )
-
 
         self.nav_client = self.create_client(
             NavigateToWaypoint, "/navigate_to_waypoint", callback_group=self.cb_group
@@ -82,7 +59,12 @@ class PatrolManager(Node):
         self.cancel_nav_client = self.create_client(
             Trigger, "/cancel_navigation", callback_group=self.cb_group
         )
-        self.fire_detection_client = self.create_client( DetectFire,'/detect_fire',callback_group=self.cb_group)
+        self.fire_detection_client = self.create_client(
+            DetectFire, "/detect_fire", callback_group=self.cb_group
+        )
+        self.task_client = self.create_client(
+            WaypointTask, "/execute_waypoint_task", callback_group=self.cb_group
+        )
 
         # 주기적 상태 발행 타이머 (1.0초 간격)
         self.create_timer(1.0, self._publish_status)
@@ -102,11 +84,6 @@ class PatrolManager(Node):
             Trigger, "/cancel_patrol", self.handle_cancel_patrol, callback_group=self.cb_group
         )
 
-    def _request_capture_image(self) -> bool:
-        self.get_logger().info("카메라 노드로 증거 사진 촬영 요청 중...")
-        time.sleep(1.0)
-        return True
-
     def _set_state(self, new_state: PatrolState, event: PatrolEvent = PatrolEvent.NONE):
         if self.state == new_state:
             return
@@ -116,44 +93,26 @@ class PatrolManager(Node):
         self.get_logger().info(f"[PATROL_STATE] {previous_state.name} -> {new_state.name}")
         self._publish_status(event)
 
-    def _temperature_callback(self,msg):
-        self.current_temperature = msg.data
-
-    def _humidity_callback(self,msg):
-        self.current_humidity = msg.data
-        
-    def _flame_callback(self,msg):
-        self.current_flame = msg.data
-
-    def _image_callback(self, msg):
-        try:
-            self.latest_image = self.bridge.imgmsg_to_cv2(
-                msg,
-                desired_encoding="bgr8"
-            )
-        except Exception as e:
-            self.get_logger().error(f"이미지 변환 실패: {e}")
-
     def _robot_status_callback(self, msg: RobotStatus):
         """전역 로봇 상태(/robot_status) 변화 감지 시 하이브리드 이벤트 처리"""
         new_robot_state = msg.state
-        if hasattr(self, '_prev_global_robot_state') and self._prev_global_robot_state == new_robot_state:
+        if hasattr(self, "_prev_global_robot_state") and self._prev_global_robot_state == new_robot_state:
             return
 
-        prev_global_state = getattr(self, '_prev_global_robot_state', None)
+        prev_global_state = getattr(self, "_prev_global_robot_state", None)
         self._prev_global_robot_state = new_robot_state
 
         # 1. 순찰 주행/대기/실패 중(IDLE, COMPLETED 제외) REMOTE_CONTROL 전이 감지 시 -> 순찰 자율 일시정지 (PAUSED)
-        if new_robot_state == 'REMOTE_CONTROL' and self.state not in [PatrolState.IDLE, PatrolState.COMPLETED]:
-            self.get_logger().info('🤖 [HYBRID EVENT] 전역 로봇 상태 REMOTE_CONTROL 감지: 순찰 일시정지(PAUSED)')
+        if new_robot_state == "REMOTE_CONTROL" and self.state not in [PatrolState.IDLE, PatrolState.COMPLETED]:
+            self.get_logger().info("🤖 [HYBRID EVENT] 전역 로봇 상태 REMOTE_CONTROL 감지: 순찰 일시정지(PAUSED)")
             self._stop_requested = True
             if self.cancel_nav_client.wait_for_service(timeout_sec=0.2):
                 self.cancel_nav_client.call_async(Trigger.Request())
             self._set_state(PatrolState.PAUSED)
 
         # 2. REMOTE_CONTROL 종료 후 다시 PATROL 복귀 감지 시 -> 순찰 자율 이어서 재개 (MOVING)
-        elif prev_global_state == 'REMOTE_CONTROL' and new_robot_state == 'PATROL' and self.state == PatrolState.PAUSED:
-            self.get_logger().info('🤖 [HYBRID EVENT] 전역 로봇 상태 PATROL 복귀 감지: 순찰 이어서 재개(MOVING)')
+        elif prev_global_state == "REMOTE_CONTROL" and new_robot_state == "PATROL" and self.state == PatrolState.PAUSED:
+            self.get_logger().info("🤖 [HYBRID EVENT] 전역 로봇 상태 PATROL 복귀 감지: 순찰 이어서 재개(MOVING)")
             self._set_state(PatrolState.MOVING)
             self._start_patrol_thread()
 
@@ -252,7 +211,7 @@ class PatrolManager(Node):
         self.get_logger().info("순찰 워커 스레드가 정상 기동되었습니다.")
 
     def _request_set_initial_pose(self, x: float, y: float, yaw: float, frame_id: str = "map") -> bool:
-        self.get_logger().info(f"AMCL 위치 설정 서비스(/set_initial_pose) 대기 중...")
+        self.get_logger().info("AMCL 위치 설정 서비스(/set_initial_pose) 대기 중...")
         if not self.set_initial_pose_client.wait_for_service(timeout_sec=5.0):
             self.get_logger().error("AMCL 초기위치 설정 서비스 대기 시간 초과!")
             return False
@@ -281,18 +240,11 @@ class PatrolManager(Node):
 
     def _run_patrol_scenario(self):
         """순찰 시나리오 직관적인 순차 실행"""
-        fire_detection_started = False
         try:
             self.get_logger().info(
                 f"[PATROL_START] 시나리오 개시: 경로ID='{self.route.route_id}', 총 {self.route.total_count}개 지점"
             )
 
-            fire_detection_started = self._start_fire_detection()
-
-            if not fire_detection_started:
-                self.get_logger().warn(
-                    "⚠️ Fire Detection을 시작하지 못했습니다."
-                )
             # 1. AMCL 초기 위치 보정 요청 (신규 순찰 시작 시 1회만 실행)
             if self._initial_pose_needed and self.route.initial_pose:
                 init_p = self.route.initial_pose
@@ -306,7 +258,7 @@ class PatrolManager(Node):
             else:
                 self.get_logger().info(f"순찰 개시/재개 (지점 Index {self.route.current_index}): 현재 AMCL 위치 유지하며 계속 주행")
 
-            # 2. 순차적 경유지 이동 루프
+            # 2. 순차적 경유지 이동 및 태스크 위임 루프
             while not self._stop_requested:
                 if self._stop_requested:
                     break
@@ -321,39 +273,33 @@ class PatrolManager(Node):
                 # navigation_manager 노드를 통해 주행 수행 (계층 분리)
                 move_success = self._move_to_waypoint(wp)
 
-                # 주행 함수(_move_to_waypoint)가 반환된 직후, stop 요청이 있었는지 즉시 확인합니다.
-                # 이것이 '실제 주행 실패'와 '사용자 요청에 의한 중단'을 구분하는 핵심입니다.
                 if self._stop_requested:
                     break
 
                 if not move_success:
                     self.get_logger().error(f"[PATROL] 지점 '{wp.id}' 이동 실패 -> PAUSED 전환 및 NAVIGATION_FAILED 이벤트 발생")
                     self._set_state(PatrolState.PAUSED, event=PatrolEvent.NAVIGATION_FAILED)
-                    # 주행 실패로 일시정지되었으므로 시나리오 스레드를 종료합니다.
                     return
 
-                # 도착 후 대기 태스크
+                # 도착 후 대기/감시 태스크 수행 (PatrolTaskNode에 위임)
                 self._set_state(PatrolState.EXECUTING_TASK)
-                wait_sec = getattr(wp, 'task_param', 1.0)
-                self.get_logger().info(f"[TaskProcessor] Waypoint '{wp.id}' 도착: {wait_sec:.1f}초 대기 중...")
-                self._save_waypoint_log()                       
+                task_success = self._execute_waypoint_task(wp)
 
-                sleep_steps = int(wait_sec / 0.1)
-                stopped_during_wait = False
-                for _ in range(sleep_steps):
-                    if self._stop_requested:
-                        stopped_during_wait = True
-                        break
-                    time.sleep(0.1)
+                # 태스크 종료 직후 항상 다음 경유지로 인덱스를 사전 전진!
+                has_next = self.route.advance()
 
-                if stopped_during_wait:
+                if self._stop_requested or not task_success:
+                    if not task_success:
+                        self.get_logger().warn(f"[PATROL] 지점 '{wp.id}' 화재 감지/비상 중단 -> 순찰 일시정지(PAUSED) 및 원격제어 대기 (HAZARD_DETECTED)")
+                        self._stop_requested = True
+                        self._set_state(PatrolState.PAUSED, event=PatrolEvent.HAZARD_DETECTED)
                     break
 
-                if not self.route.advance():
+                if not has_next:
                     self.get_logger().info("[PATROL] 모든 지점 이동 완료!")
                     break
 
-            if not self._stop_requested:
+            if not self._stop_requested and self.state != PatrolState.PAUSED:
                 self.get_logger().info("[PATROL] 순찰 완수 -> COMPLETED 전이")
                 self._set_state(PatrolState.COMPLETED, event=PatrolEvent.PATROL_FINISHED)
                 time.sleep(1.0)
@@ -363,16 +309,10 @@ class PatrolManager(Node):
 
         except Exception as e:
             self.get_logger().error(f"순찰 루프 예외 발생: {e}")
-            self._set_state(PatrolState.FAILED, event=PatrolEvent.SYSTEM_ERROR)
+            self._set_state(PatrolState.FAILED, event=PatrolEvent.TASK_FAILED)
         finally:
-
-            if fire_detection_started:
-
-                self._stop_fire_detection()
-
-            self.get_logger().info(
-                "🔥 Fire Detection 정리 완료"
-            )
+            self._stop_fire_detection()
+            self.get_logger().info("🔥 Fire Detection 정리 완료")
 
     def _move_to_waypoint(self, wp: Waypoint) -> bool:
         """navigation_manager 서비스(/navigate_to_waypoint)를 통한 내비게이션 위임 호출"""
@@ -386,16 +326,10 @@ class PatrolManager(Node):
         req.yaw = wp.yaw
         req.frame_id = self.route.frame_id or "map"
 
-        self.get_logger().info(
-            f"NavigationManager로 이동 요청 전송: Waypoint '{wp.id}' (x={wp.x:.2f}, y={wp.y:.2f})"
-        )
+        self.get_logger().info(f"NavigationManager로 이동 요청 전송: Waypoint '{wp.id}' (x={wp.x:.2f}, y={wp.y:.2f})")
         fut = self.nav_client.call_async(req)
 
         while not fut.done():
-            # 서비스 응답이 올 때까지 대기합니다.
-            # /stop_patrol이 호출되면 _cancel_current_navigation()에 의해 이 future가 외부에서 취소되고,
-            # fut.done()이 True가 되어 루프가 자연스럽게 종료됩니다.
-            # 따라서 이 루프 안에서 _stop_requested를 검사할 필요가 없습니다.
             time.sleep(0.05)
 
         res = fut.result()
@@ -407,144 +341,87 @@ class PatrolManager(Node):
         self.get_logger().warn(f"Waypoint '{wp.id}' 이동 실패: {msg}")
         return False
 
-    def _capture_waypoint_image(self, waypoint_id):
+    def _execute_waypoint_task(self, wp: Waypoint) -> bool:
+        """PatrolTaskNode에 /execute_waypoint_task 서비스 위임 호출"""
+        if not self.task_client.wait_for_service(timeout_sec=3.0):
+            self.get_logger().warn("PatrolTaskNode 서비스 (/execute_waypoint_task) 연결 실패 -> 기본 대기 스킵 처리")
+            time.sleep(getattr(wp, "task_param", 1.0))
+            return True
 
-        if self.latest_image is None:
+        req = WaypointTask.Request()
+        req.waypoint_id = str(wp.id)
+        req.task_type = int(getattr(wp, "task_type", 1))
 
-            self.get_logger().warn("저장할 이미지가 없습니다.")
+        self.get_logger().info(f"PatrolTaskNode로 태스크 요청 전송: Waypoint '{wp.id}' (Type={req.task_type})")
+        fut = self.task_client.call_async(req)
 
-            return ""
+        while not fut.done():
+            if self._stop_requested:
+                return False
+            time.sleep(0.05)
 
-        filename = f"{waypoint_id}_{datetime.now():%Y%m%d_%H%M%S}.jpg"
+        res = fut.result()
+        if res and res.success:
+            self.get_logger().info(f"Waypoint '{wp.id}' 태스크 성공: {res.message}")
+            return True
 
-        filepath = self.image_save_dir / filename
-        image = cv2.flip(self.latest_image, -1)
-        success = cv2.imwrite(str(filepath),image)
-
-        if not success:
-
-            self.get_logger().error("이미지 저장 실패")
-
-            return ""
-
-        self.get_logger().info(f"사진 저장 완료: {filepath}")
-
-        return str(filepath)
-
-    def _save_waypoint_log(self):
-        try:
-            wp = self.route.current_waypoint()
-
-            if wp is None:
-                return
-
-            image = self._capture_waypoint_image(wp.id)
-
-            self.logger.save(
-
-                waypoint=wp.id,
-
-                temperature=round(self.current_temperature,1),
-
-                humidity=round(self.current_humidity,1),
-
-                flame=self.current_flame,
-
-                image=image
-            )
-
-            self.get_logger().info(
-                f"{wp.id} inspection saved."
-            )
-        except Exception as e:
-            self.get_logger().warn(f"점검 로그 저장 스킵 (하드웨어/센서 미장착 환경): {e}")
-
+        msg = res.message if res else "응답 없음"
+        self.get_logger().warn(f"Waypoint '{wp.id}' 태스크 실패: {msg}")
+        return False
 
     def _start_fire_detection(self) -> bool:
-
         if not self.fire_detection_client.wait_for_service(timeout_sec=2.0):
-            self.get_logger().warn(
-                '/detect_fire service is not available'
-            )
+            self.get_logger().warn("/detect_fire service is not available")
             return False
 
         request = DetectFire.Request()
         request.enable = True
 
-        self.get_logger().info(
-            '🔥 Fire Detection 시작 요청'
-        )
-
+        self.get_logger().info("🔥 Fire Detection 시작 요청")
         future = self.fire_detection_client.call_async(request)
 
         while not future.done():
-
             if self._stop_requested:
-                self.get_logger().warn(
-                    '순찰 중지 요청으로 Fire Detection 시작 요청 취소'
-                )
+                self.get_logger().warn("순찰 중지 요청으로 Fire Detection 시작 요청 취소")
                 return False
-
             time.sleep(0.05)
 
         response = future.result()
-
         if response is None:
-            self.get_logger().error(
-                'Fire Detection Service 응답 없음'
-            )
+            self.get_logger().error("Fire Detection Service 응답 없음")
             return False
 
         if response.success:
-            self.get_logger().info(
-                f'🔥 {response.message}'
-            )
+            self.get_logger().info(f"🔥 {response.message}")
             return True
 
-        self.get_logger().warn(
-            f'Fire Detection 시작 실패: {response.message}'
-        )
-
+        self.get_logger().warn(f"Fire Detection 시작 실패: {response.message}")
         return False
 
     def _stop_fire_detection(self) -> bool:
-
         if not self.fire_detection_client.wait_for_service(timeout_sec=2.0):
-            self.get_logger().warn(
-                '/detect_fire service is not available'
-            )
+            self.get_logger().warn("/detect_fire service is not available")
             return False
 
         request = DetectFire.Request()
         request.enable = False
 
-        self.get_logger().info(
-            '🛑 Fire Detection 종료 요청'
-        )
-
+        self.get_logger().info("🛑 Fire Detection 종료 요청")
         future = self.fire_detection_client.call_async(request)
 
         while not future.done():
             time.sleep(0.05)
 
         response = future.result()
-
         if response is None:
-            self.get_logger().error(
-                'Fire Detection Service 응답 없음'
-            )
+            self.get_logger().error("Fire Detection Service 응답 없음")
             return False
 
         if response.success:
-            self.get_logger().info(
-                f'🛑 {response.message}'
-            )
+            self.get_logger().info(f"🛑 {response.message}")
             return True
 
-        self.get_logger().warn(
-            f'Fire Detection 종료 실패: {response.message}'
-        )
-
+        self.get_logger().warn(f"Fire Detection 종료 실패: {response.message}")
         return False
 
     def _publish_status(self, event: PatrolEvent = PatrolEvent.NONE):
@@ -559,13 +436,11 @@ class PatrolManager(Node):
             wp = self.route.current_waypoint()
             msg.current_waypoint_id = wp.id if wp else ""
             msg.detail_message = f"State: {self.state.name}, Index: {self.route.current_index}"
-            msg.temperature = round(self.current_temperature,1)
-            msg.humidity = round(self.current_humidity,1)
+            msg.temperature = 0.0
+            msg.humidity = 0.0
             self.status_pub.publish(msg)
         except Exception as e:
             self.get_logger().error(f"상태 토픽 발행 중 오류: {e}")
-
-
 
 
 def main(args=None):

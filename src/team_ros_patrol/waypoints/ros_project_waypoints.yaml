@@ -36,6 +36,8 @@ waypoints:
   x: 2.015
   y: -2.299
   yaw: 0.147
+  task_type: FIRE_SEARCH_AND_ALIGN
+  task_param: 30.0
 - name: wp9
   x: 1.682
   y: -0.636

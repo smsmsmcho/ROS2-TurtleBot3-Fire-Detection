@@ -24,6 +24,7 @@ uint8 EVENT_PATROL_FINISHED   = 1    # 순찰 완수
 uint8 EVENT_NAVIGATION_FAILED = 2    # 이동 실패
 uint8 EVENT_TASK_FAILED       = 3    # 지점 태스크(촬영 등) 실패
 uint8 EVENT_PATROL_CANCELLED  = 4    # 순찰 취소됨
+uint8 EVENT_HAZARD_DETECTED   = 5    # 화재/위험 감지로 인한 비상 안전 일시정지
 
 # 순간적으로 발생한 이벤트 (평시에는 EVENT_NONE)
 uint8 event

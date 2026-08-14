@@ -313,8 +313,10 @@ class HmiManager(Node):
             # self._speak_with_effect(text="AMCL 초기 위치 설정이 완료되었습니다.", sound_id="standby")
         elif cmd == "ARRIVED":
             self._set_led_color("GREEN_FLASH")
-            self._speak_with_effect(text="목적지에 도착했습니다.", sound_id="waypoint")
-        elif cmd =="FIRE":
+        elif cmd == "FIRE_SEARCH_START":
+            self._set_led_color("YELLOW_BLINK")
+            self._speak_with_effect(text="화재 감시를 시작합니다.", sound_id="standby")
+        elif cmd == "FIRE":
             self._set_led_color("RED_BLINK")
             self._speak_with_effect(text="화재가 감지되었습니다! 비상상태!",sound_id="warning")
         elif cmd == "TEMP_HIGH":

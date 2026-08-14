@@ -30,6 +30,7 @@ setup(
     entry_points={
         "console_scripts": [
             "patrol_manager = team_ros_patrol.patrol_manager:main",
+            "patrol_task_node = team_ros_patrol.patrol_task.patrol_task_node:main",
         ],
     },
 )
