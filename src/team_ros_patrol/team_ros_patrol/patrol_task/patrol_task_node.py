@@ -50,6 +50,9 @@ class PatrolTaskNode(Node):
         self.create_subscription(Float32, "/sensor/humidity", self._humidity_callback, 10, callback_group=self.cb_group)
         self.create_subscription(Image, "/camera/image_raw", self._image_callback, 10, callback_group=self.cb_group)
 
+        # HMI 명령 퍼블리셔 (/hmi/command 로 TTS 도착 멘트 발송)
+        self.hmi_pub = self.create_publisher(String, "/hmi/command", 10)
+
         # FireDetectManager 노드(/detect_fire) 서비스 클라이언트
         self.detect_fire_client = self.create_client(
             DetectFire,
@@ -119,17 +122,33 @@ class PatrolTaskNode(Node):
 
         return False, False, "Service call timeout"
 
+    def _publish_arrival_tts(self, wp_id: str, temp: float, hum: float):
+        """센서 데이터를 포함한 경유지 도착 음성 안내 TTS 명령을 /hmi/command 로 전송"""
+        tts_cmd = f"TTS:{wp_id} 경유지에 도착했습니다.현재 온도는 {temp:.1f}도, 습도는 {hum:.1f}퍼센트입니다."
+        self.get_logger().info(f"[PATROL_TASK] /hmi/command 로 도착 TTS 전달: '{tts_cmd}'")
+        msg = String()
+        msg.data = tts_cmd
+        self.hmi_pub.publish(msg)
+
     def handle_execute_waypoint_task(self, request, response) -> WaypointTask.Response:
         wp_id = request.waypoint_id
         task_type = request.task_type
 
         self.get_logger().info(f"===> [TASK SERVICE] 수신: waypoint_id='{wp_id}', task_type={task_type}")
 
+        # 센서 데이터 획득 및 경유지 도착 음성 TTS 명령 발송
+        sensor_data = self._get_sensor_data()
+        self._publish_arrival_tts(
+            wp_id,
+            sensor_data.get("temperature", 0.0),
+            sensor_data.get("humidity", 0.0),
+        )
+
         # 비즈니스 로직을 WaypointTaskProcessor로 위임
         success, message = self.task_processor.process_task(
             wp_id=wp_id,
             task_type=task_type,
-            sensor_data=self._get_sensor_data(),
+            sensor_data=sensor_data,
             latest_image_supplier=self._get_latest_image,
             fire_detect_service_caller=self._call_detect_fire_service,
         )

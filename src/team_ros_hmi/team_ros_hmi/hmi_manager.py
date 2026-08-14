@@ -187,12 +187,8 @@ class HmiManager(Node):
         elif current_state == PatrolStatus.STATE_EXECUTING_TASK:
             if self._last_state != PatrolStatus.STATE_EXECUTING_TASK or self._last_waypoint_id != current_wp:
                 wp_name = current_wp or f"{msg.current_waypoint_index + 1}번"
-                self.get_logger().info(f"[HMI] 경유지 '{wp_name}' 도착 피드백 작동!")
+                self.get_logger().info(f"[HMI] 경유지 '{wp_name}' 도착 피드백 작동 (PatrolTaskNode TTS 연동)")
                 self._set_led_color("GREEN_FLASH")
-                self._speak_with_effect(
-                    text=f"{wp_name} 경유지에 도착했습니다." f"현재 온도는 {msg.temperature:.1f}도, "
-                f"습도는 {msg.humidity:.1f}퍼센트입니다.", sound_id="waypoint"
-                )
                 self._last_waypoint_id = current_wp
 
         # STATE_PAUSED (3): 순찰 일시정지
@@ -304,10 +300,16 @@ class HmiManager(Node):
 
     def _on_hmi_command(self, msg: String):
         """Private Callback: /hmi/command 직접 명령 수신"""
-        cmd = msg.data.upper()
-        self.get_logger().info(f"[HMI] 직접 명령어 수신: '{cmd}'")
+        raw_cmd = msg.data.strip()
+        cmd = raw_cmd.upper()
+        self.get_logger().info(f"[HMI] 직접 명령어 수신: '{raw_cmd}'")
 
-        if cmd in ["AMCL_INITIALIZED", "INIT_POSE_SUCCESS"]:
+        if raw_cmd.startswith("TTS:"):
+            tts_text = raw_cmd[4:].strip()
+            self.get_logger().info(f"[HMI] TTS 직접 재생 요청 수신: '{tts_text}'")
+            self._set_led_color("GREEN_FLASH")
+            self._speak_with_effect(text=tts_text, sound_id="waypoint")
+        elif cmd in ["AMCL_INITIALIZED", "INIT_POSE_SUCCESS"]:
             self.get_logger().info("[HMI] AMCL 초기 위치 설정 성공 피드백 작동!")
             self._set_led_color("GREEN_FLASH")
             # self._speak_with_effect(text="AMCL 초기 위치 설정이 완료되었습니다.", sound_id="standby")
