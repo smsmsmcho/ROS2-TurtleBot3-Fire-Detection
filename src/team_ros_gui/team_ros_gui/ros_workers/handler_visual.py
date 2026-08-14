@@ -19,8 +19,8 @@ class VisualHandler:
 
         try:
             frame = cv_image
-            # 만약 카메라가 상하 반전되어 들어온다면 아래 코드를 유지하고, 정방향이면 주석처리하세요.
-            frame = cv2.flip(frame, 0) 
+            # 카메라 반전 설정 (-1: 상하좌우 180도 반전)
+            frame = cv2.flip(frame, -1) 
 
             frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
             height, width, channel = frame_rgb.shape
