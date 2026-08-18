@@ -31,7 +31,6 @@ class StatusHandler:
             "red": "red",       # 화재/비상 감지
             "yellow": "yellow",    # 센서 이상
             "purple": "purple",    # 카메라 이상
-            "white": "white",     # 수동 파킹 요청
             "pink": "pink",      # 통신 단절
             "gray": "gray"          # 대기 또는 기본 상태
         }
