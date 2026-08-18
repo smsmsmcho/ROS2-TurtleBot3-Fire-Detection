@@ -177,7 +177,8 @@ class MainROSNode(Node):
         if msg.detail_message:
             if self.last_patrol_log != msg.detail_message:
                 self.logging_handler.append_log(f"[순찰] {msg.detail_message}")
-                self.last_patrol_log = msg.detail_message  
+                self.last_patrol_log = msg.detail_message 
+
 
         if msg.state == 4:
             self.current_progress = 100
