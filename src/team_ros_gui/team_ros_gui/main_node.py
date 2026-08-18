@@ -175,9 +175,9 @@ class MainROSNode(Node):
 
     def patrol_status_callback(self, msg):
         if msg.detail_message:
-            self.logging_handler.append_log(f"[순찰] {msg.detail_message}")
-            self.last_patrol_log = msg.detail_message  
-
+            if self.last_patrol_log != msg.detail_message:
+                self.logging_handler.append_log(f"[순찰] {msg.detail_message}")
+                self.last_patrol_log = msg.detail_message  
 
         if msg.state == 4:
             self.current_progress = 100
@@ -186,13 +186,12 @@ class MainROSNode(Node):
             return
 
         if msg.total_waypoints > 0:
-            adjusted_index = max(0, msg.current_waypoint_index - 1)
+            adjusted_index = msg.current_waypoint_index
             calculated_progress = int((adjusted_index / msg.total_waypoints) * 100)
             
-            if calculated_progress == 0 and msg.current_waypoint_index <= 1:
+            if calculated_progress == 0 and msg.current_waypoint_index == 0:
                 self.current_progress = 0
             elif calculated_progress > self.current_progress:
-
                 self.current_progress = calculated_progress
             
             self.status_handler.update_progress(self.current_progress)
@@ -336,7 +335,6 @@ class MainROSNode(Node):
                 self.telemetry_handler.update_sensor_health("error")
                 self.status_handler.update_led_color("gray")
 
-
                 self.sensor_error_logged = True
                 self.status_handler.update_temperature(0.0)
                 self.status_handler.update_humidity(0.0)
@@ -417,6 +415,7 @@ class MainROSNode(Node):
 
     def battery_callback(self, msg):
         self.battery = int(msg.percentage)
+        self.battery = max(0, min(100, self.battery))
         self.voltage = msg.voltage
         print(f"[배터리 확인] 퍼센트: {self.battery}%, 전압: {self.voltage}V")
         self.telemetry_handler.update_battery(self.battery)
