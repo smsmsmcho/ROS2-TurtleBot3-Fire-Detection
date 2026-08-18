@@ -24,10 +24,7 @@ setup(
     },
     entry_points={
         'console_scripts': [
-<<<<<<< HEAD
             'main_node = team_ros_gui.main_node:main',
-=======
->>>>>>> 57db48b (feat: add team_ros_gui package)
         ],
     },
 )
