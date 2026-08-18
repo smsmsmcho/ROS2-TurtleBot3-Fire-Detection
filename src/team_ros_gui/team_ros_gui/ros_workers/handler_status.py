@@ -21,7 +21,7 @@ class StatusHandler:
                 self.is_disconnected = True
                 self.ui.lbl_heartbeat.setText("통신 단절 (3초 초과!)")
                 self.ui.lbl_heartbeat.setStyleSheet("color: red; font-weight: bold;")
-                self.update_led_color("pink")
+                self.update_led_color("gray")
 
     def update_led_color(self, color_str):
         """ UR-011, UR-023, UR-033, UR-038 상태별 LED 색상 반영 """
