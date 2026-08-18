@@ -46,4 +46,5 @@ class LoggingHandler:
         with open(filename, "a", encoding='utf-8') as f:
             f.write(log_str)
             
+        # GUI 시스템 로그에도 표시
         self.append_log(f"[경고/{event_type}] {details}")
