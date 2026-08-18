@@ -487,9 +487,6 @@ class MainROSNode(Node):
             # 카메라에서 화재 감지 → 즉시 긴급정지
             self.handle_fire_detected()
 
-        else:
-            # 카메라에서 화재 감지 해제
-            self.handle_fire_cleared()
 
     def resume_patrol_callback(self, future):
         try:

@@ -97,7 +97,6 @@ class ArduinoSensorNode(Node):
         )
         self.tx_sequence = (self.tx_sequence + 1) & 0xFF
         self.serial_connection.write(packet)
-        self.get_logger().info(f"LED command sent: {led_state}")
 
     def destroy_node(self):
         if hasattr(self, "serial_connection") and self.serial_connection and self.serial_connection.is_open:
