@@ -24,7 +24,20 @@ class TestCLI(Node):
         self.start_visual_docking_client = self.create_client(Trigger, '/start_visual_docking')
         self.reset_standby_client = self.create_client(Trigger, '/reset_to_standby')
         self.toggle_mute_client = self.create_client(Trigger, '/audio/toggle_mute')
+        self.network_disconnect_client = self.create_client(Trigger, '/gui/network_disconnect')
         self.remote_control_enabled = False
+
+    def send_network_disconnect(self):
+        """/gui/network_disconnect 서비스 호출 (네트워크 차단 테스트)"""
+        req = Trigger.Request()
+        if not self.network_disconnect_client.wait_for_service(timeout_sec=1.0):
+            print('❌ /gui/network_disconnect 서비스를 찾을 수 없습니다. (gui_interface_manager 노드 실행 필요)')
+            return
+        future = self.network_disconnect_client.call_async(req)
+        rclpy.spin_until_future_complete(self, future, timeout_sec=2.0)
+        res = future.result()
+        if res:
+            print(f'🚨 [네트워크 차단 테스트 응답] success={res.success}, message="{res.message}"')
 
     def send_toggle_remote_control(self):
         """/gui/set_remote_control 서비스 호출 (원격 제어 ON/OFF 토글)"""
@@ -190,6 +203,7 @@ MENU_OPTIONS = [
     {"key": "7", "label": "robot_state 강제 STANDBY 리셋 (/reset_to_standby)", "action": lambda cli: cli.send_reset_standby()},
     {"key": "r", "label": "원격 제어 ON/OFF 토글 (/gui/set_remote_control)", "action": lambda cli: cli.send_toggle_remote_control()},
     {"key": "m", "label": "사운드 음소거(Mute) ON/OFF 토글 (/audio/toggle_mute)", "action": lambda cli: cli.send_toggle_mute()},
+    {"key": "n", "label": "네트워크 차단 테스트 (/gui/network_disconnect)", "action": lambda cli: cli.send_network_disconnect()},
 ]
 
 
