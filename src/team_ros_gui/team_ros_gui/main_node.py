@@ -216,7 +216,7 @@ class MainROSNode(Node):
             response = future.result()
             if response.success:
                 self.logging_handler.append_log("[완료] 로봇의 AMCL 초기화가 완료되었습니다.")
-                self.status_handler.update_led_color("green")
+                
             else:
                 self.logging_handler.append_log(f"[실패] 초기화 실패: {response.message}") #로봇과 통신은 되나 실패
         except Exception as e:
