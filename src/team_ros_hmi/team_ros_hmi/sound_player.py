@@ -134,6 +134,37 @@ class SoundPlayer(Node):
 
         self.get_logger().info(f"[TTS 안내음 재생] \"{text}\"")
 
+        # 사전 정의 텍스트 매핑 (파일명)
+        AUDIO_TEXT_MAP = {
+            "경고! 네트워크 연결이 유실되었습니다. 시작점으로 복귀합니다.": "network_lost.mp3",
+            "시작 지점으로 복귀합니다.": "return_start.mp3",
+            "순찰이 취소되었습니다.": "patrol_cancel.mp3",
+        }
+
+        # 1. 사전 생성된 MP3 오디오 파일 탐색 (ROS 2 표준 install share 경로 탐색)
+        if text in AUDIO_TEXT_MAP:
+            target_filename = AUDIO_TEXT_MAP[text]
+            local_mp3 = None
+            try:
+                from ament_index_python.packages import get_package_share_directory
+                share_path = os.path.join(get_package_share_directory("team_ros_hmi"), "sounds", target_filename)
+                if os.path.isfile(share_path):
+                    local_mp3 = share_path
+            except Exception:
+                pass
+
+            # Fallback: 소스/상대 경로 탐색
+            if not local_mp3:
+                src_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "sounds", target_filename))
+                if os.path.isfile(src_path):
+                    local_mp3 = src_path
+
+            if local_mp3:
+                self.get_logger().info(f"[오프라인 사전 생성 오디오 재생] \"{text}\" ({local_mp3})")
+                self._play_mp3_file(local_mp3)
+                return
+
+        # 2. 온라인 gTTS 재생 및 임시 파일 사용
         mp3_path = None
         try:
             with tempfile.NamedTemporaryFile(
@@ -151,7 +182,7 @@ class SoundPlayer(Node):
             self._play_mp3_file(mp3_path)
 
         except Exception as e:
-            self.get_logger().error(f"gTTS 재생 오류: {e}")
+            self.get_logger().error(f"gTTS 재생 오류 (네트워크 미연결 등): {e}")
 
         finally:
             if mp3_path and os.path.exists(mp3_path):
