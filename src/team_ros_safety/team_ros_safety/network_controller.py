@@ -9,14 +9,12 @@ OS Adapter 역할을 수행한다.
 
 책임:
 - 네트워크 차단 요청 수신
-- 현재 Wi-Fi 인터페이스 확인
-- systemd-networkd 환경에서 Wi-Fi 인터페이스 DOWN
+- test_network_cut.sh 실행
 - FSM에는 관여하지 않음
 - CONNECTION_LOST 이벤트를 발생시키지 않음
 
 현재 TurtleBot3 환경:
 - NetworkManager 미사용
-- nmcli 미사용
 - systemd-networkd + wpa_supplicant 사용
 - Wi-Fi interface: wlan0
 
@@ -24,6 +22,7 @@ ROS Service:
     /network/disconnect
 """
 
+import os
 import subprocess
 
 import rclpy
@@ -32,6 +31,8 @@ from std_srvs.srv import Trigger
 
 
 class NetworkController(Node):
+
+    NETWORK_TEST_SCRIPT = "/home/hope/network_disconnect_test.sh"
 
     def __init__(self):
         super().__init__("network_controller")
@@ -43,8 +44,8 @@ class NetworkController(Node):
         )
 
         self.get_logger().info(
-            "NetworkController 시작 "
-            "(/network/disconnect)"
+            f"NetworkController 시작 "
+            f"(/network/disconnect, script={self.NETWORK_TEST_SCRIPT})"
         )
 
     # ==========================================================
@@ -54,32 +55,28 @@ class NetworkController(Node):
     def _disconnect_handler(self, request, response):
 
         self.get_logger().warn(
-            "⚠️ 네트워크 차단 요청 수신"
+            "⚠️ 네트워크 차단 테스트 요청 수신"
         )
 
-        interface = self._get_wifi_interface()
-
-        if not interface:
+        if not self._validate_script():
             response.success = False
             response.message = (
-                "활성 Wi-Fi 인터페이스를 찾을 수 없습니다."
+                f"네트워크 테스트 스크립트를 찾을 수 없습니다: "
+                f"{self.NETWORK_TEST_SCRIPT}"
             )
             self.get_logger().error(response.message)
             return response
 
-        self.get_logger().warn(
-            f"🚨 Wi-Fi 인터페이스 차단 시작: {interface}"
-        )
-
-        if self._set_interface_down(interface):
+        if self._start_network_test_script():
 
             response.success = True
             response.message = (
-                f"네트워크 차단 완료: {interface}"
+                "네트워크 차단 테스트를 시작했습니다. "
+                "wlan0 차단 후 스크립트의 자동 복구가 실행됩니다."
             )
 
             self.get_logger().warn(
-                "🚨 네트워크 차단 완료. "
+                "🚨 network_disconnect_test.sh 실행 완료. "
                 "NetworkSafetyMonitor의 CONNECTION_LOST 감지를 기다립니다."
             )
 
@@ -87,91 +84,63 @@ class NetworkController(Node):
 
             response.success = False
             response.message = (
-                f"네트워크 차단 실패: {interface}"
+                "네트워크 차단 테스트 스크립트 실행에 실패했습니다."
             )
 
         return response
 
     # ==========================================================
-    # Interface
+    # Script
     # ==========================================================
 
-    def _get_wifi_interface(self) -> str | None:
-
-        import os
-
-        try:
-            for interface in os.listdir("/sys/class/net"):
-
-                wireless_path = (
-                    f"/sys/class/net/{interface}/wireless"
-                )
-
-                if os.path.isdir(wireless_path):
-                    return interface
-
-        except Exception as e:
-            self.get_logger().error(
-                f"Wi-Fi 인터페이스 탐색 실패: {e}"
-            )
-
-        return None
-
-    # ==========================================================
-    # Linux Network Control
-    # ==========================================================
-
-    def _set_interface_down(self, interface: str) -> bool:
+    def _validate_script(self) -> bool:
         """
-        Linux 네트워크 인터페이스를 DOWN 상태로 만든다.
+        네트워크 테스트 스크립트 존재 및 실행 권한 확인.
+        """
 
-        실제 실행:
-            sudo -n ip link set wlan0 down
+        if not os.path.isfile(self.NETWORK_TEST_SCRIPT):
+            return False
+
+        if not os.access(self.NETWORK_TEST_SCRIPT, os.X_OK):
+            self.get_logger().error(
+                f"스크립트 실행 권한이 없습니다: "
+                f"{self.NETWORK_TEST_SCRIPT}"
+            )
+            return False
+
+        return True
+
+    def _start_network_test_script(self) -> bool:
+        """
+        network_disconnect_test.sh를 현재 ROS 프로세스와 분리하여 실행한다.
+
+        중요:
+        - wlan0 down 이후 SSH/네트워크 연결이 끊어질 수 있으므로
+          부모 프로세스에 종속되지 않도록 start_new_session=True 사용
+        - 스크립트 내부의 wlan0 자동 복구 로직은 그대로 사용
         """
 
         try:
-            # sudo -n (비대화형 sudo, NOPASSWD 권한 활용)
-            cmd = ["sudo", "-n", "ip", "link", "set", interface, "down"]
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=5.0,
-                check=False,
+            process = subprocess.Popen(
+                ["/bin/bash", self.NETWORK_TEST_SCRIPT],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+                close_fds=True,
             )
 
-            if result.returncode == 0:
-
-                self.get_logger().warn(
-                    f"✅ 네트워크 인터페이스 DOWN 성공: {interface}"
-                )
-
-                return True
-
-            self.get_logger().error(
-                f"❌ 네트워크 인터페이스 DOWN 실패 "
-                f"(returncode={result.returncode})"
+            self.get_logger().warn(
+                f"🚨 네트워크 차단 테스트 스크립트 시작: "
+                f"pid={process.pid}"
             )
 
-            if result.stderr:
-                self.get_logger().error(
-                    result.stderr.strip()
-                )
-
-            return False
-
-        except subprocess.TimeoutExpired:
-
-            self.get_logger().error(
-                "ip link 명령 timeout"
-            )
-
-            return False
+            return True
 
         except Exception as e:
 
             self.get_logger().error(
-                f"네트워크 차단 예외: {e}"
+                f"네트워크 테스트 스크립트 실행 실패: {e}"
             )
 
             return False
