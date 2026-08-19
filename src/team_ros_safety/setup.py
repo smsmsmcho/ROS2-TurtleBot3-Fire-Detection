@@ -31,6 +31,7 @@ setup(
             'environment_safety_monitor = team_ros_safety.environment_safety_monitor:main',
             "network_safety_monitor = team_ros_safety.network_safety_monitor:main",
             "web_heartbeat_publisher = team_ros_safety.web_heartbeat_publisher:main",
+            "network_controller = team_ros_safety.network_controller:main",
         ],
     },
 )
