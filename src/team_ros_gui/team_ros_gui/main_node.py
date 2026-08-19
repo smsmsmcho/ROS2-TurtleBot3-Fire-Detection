@@ -72,6 +72,7 @@ class MainROSNode(Node):
         self.estop_pub = self.create_publisher(Bool, '/estop', 10)
         self.led_pub = self.create_publisher(Int32, '/cmd/led_color', 10)
         self.cmd_vel_pub = self.create_publisher(Twist, '/gui/cmd_vel', 10)
+        self.fire_detected_pub = self.create_publisher(Bool,'/fire_detected',10)
                 
         self.start_patrol_client = self.create_client(StartPatrol, '/gui/start_patrol')
         self.set_initial_pose_client = self.create_client(Trigger, '/gui/init_amcl_pose')
@@ -480,6 +481,10 @@ class MainROSNode(Node):
             f.write(f"[{current_time}] FIRE_EVENT_CLEARED : 관리자 확인 완료 및 순찰 재개\n")
         self.fire_alert_played = False
         self.fire_detect_count = 0
+        
+        status_msg = Bool() 
+        status_msg.data = False 
+        self.fire_detected_pub.publish(status_msg)
 
 
     def fire_detected_callback(self, msg: Bool):
