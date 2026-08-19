@@ -65,6 +65,12 @@ class GuiInterfaceManager(Node):
             SetInitialPose, '/set_initial_pose', callback_group=self.cb_group
         )
 
+        self.network_disconnect_client = self.create_client(
+            Trigger,
+            "/network/disconnect",
+            callback_group=self.cb_group
+        )
+
         # GUI 노출 순찰 및 제어 서비스 API
         self._set_gui_api_service()
 
@@ -118,6 +124,13 @@ class GuiInterfaceManager(Node):
 
         # 긴급 정지 서비스 API
         self.create_service(Trigger, "/gui/emergency_stop", self._emergency_stop_handler, callback_group=self.cb_group)
+
+        self.create_service(
+            Trigger,
+            "/gui/network_disconnect",
+            self._network_disconnect_handler,
+            callback_group=self.cb_group
+        )
 
     def _robot_status_callback(self, msg: RobotStatus):
         self.current_robot_state = msg.state
@@ -335,6 +348,74 @@ class GuiInterfaceManager(Node):
         response.success = True
         response.message = "비상 정지 명령이 robot_state_manager로 성공적으로 전달되었습니다."
         return response
+
+    def _network_disconnect_handler(self, request, response):
+        """
+        GUI 네트워크 장애 테스트 요청을 NetworkController로 전달한다.
+
+        GUI는 실제 Linux 네트워크 제어를 직접 수행하지 않는다.
+        """
+
+        self.get_logger().warn(
+            "🚨 GUI 네트워크 장애 테스트 요청 수신"
+        )
+
+        if not self.network_disconnect_client.wait_for_service(
+            timeout_sec=1.0
+        ):
+            response.success = False
+            response.message = (
+                "NetworkController(/network/disconnect)에 "
+                "연결할 수 없습니다."
+            )
+
+            self.get_logger().error(response.message)
+            return response
+
+        future = self.network_disconnect_client.call_async(
+            Trigger.Request()
+        )
+
+        # GUI Service는 비동기 처리
+        future.add_done_callback(
+            self._network_disconnect_response
+        )
+
+        response.success = True
+        response.message = (
+            "네트워크 장애 테스트 요청을 "
+            "NetworkController에 전달했습니다."
+        )
+
+        return response
+
+
+    def _network_disconnect_response(self, future):
+        """NetworkController 응답 처리"""
+
+        try:
+            response = future.result()
+
+            if response and response.success:
+                self.get_logger().warn(
+                    f"✅ NetworkController: {response.message}"
+                )
+            else:
+                message = (
+                    response.message
+                    if response
+                    else "응답 없음"
+                )
+
+                self.get_logger().error(
+                    f"❌ NetworkController 네트워크 차단 실패: "
+                    f"{message}"
+                )
+
+        except Exception as e:
+            self.get_logger().error(
+                f"❌ NetworkController 호출 예외: {e}"
+            )
 
 
 def main(args=None):

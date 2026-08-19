@@ -3,6 +3,7 @@ from launch.actions import DeclareLaunchArgument, LogInfo
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from team_ros_safety.team_ros_safety import network_controller
 
 
 def generate_launch_description():
@@ -93,7 +94,13 @@ def generate_launch_description():
         name="network_safety_monitor",
         output="screen",
     )
-    
+
+    network_controller = Node(
+        package="team_ros_safety",
+        executable="network_controller",
+        name="network_controller",
+        output="screen",
+    )
     ld = LaunchDescription()
     ld.add_action(declare_use_sim_time)
     ld.add_action(declare_use_serial)
@@ -107,5 +114,6 @@ def generate_launch_description():
     ld.add_action(arduino_sensor_node)
     ld.add_action(environment_safety_monitor)
     ld.add_action(network_safety_monitor)
+    ld.add_action(network_controller)
     
     return ld
