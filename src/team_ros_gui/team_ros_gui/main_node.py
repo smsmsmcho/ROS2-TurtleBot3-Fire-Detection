@@ -423,6 +423,9 @@ class MainROSNode(Node):
         self.telemetry_handler.update_battery(self.battery)
         self.status_handler.receive_heartbeat()
 
+        if self.battery <= 35:
+            self.status_handler.update_led_color("green")
+
     def robot_status_callback(self, msg):
         if self.last_robot_state != msg.state:
             print(f"[디버그] 상태 로그 수신됨: {msg.state}")

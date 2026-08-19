@@ -2,6 +2,7 @@ import rclpy
 from rclpy.node import Node
 from std_msgs.msg import Bool, Float32, Int32, String
 from std_srvs.srv import Trigger
+from sensor_msgs.msg import BatteryState
 
 
 
@@ -13,6 +14,7 @@ class EnvironmentSafetyMonitor(Node):
         self.declare_parameter("temperature_critical_c", 60.0)
         self.declare_parameter("humidity_low_percent", 20.0)
         self.declare_parameter("humidity_high_percent", 80.0)
+        self.declare_parameter("battery_warning_percent", 35.0)
         self.declare_parameter("sensor_timeout_sec", 5.0)
         self.declare_parameter("publish_period", 0.5)
         self.declare_parameter("led_republish_sec", 1.0)
@@ -27,7 +29,10 @@ class EnvironmentSafetyMonitor(Node):
         self.humidity = None
         self.flame_detected = False
         self.button_pressed = False
-        self.last_sensor_time = None
+        self.battery_percentage = None
+        self.last_temp_time = None
+        self.last_humidity_time = None
+        self.last_flame_time = None
         self.last_alert_key = None
         self.last_led_publish_time = None
         self.flame_count = 0
@@ -39,6 +44,7 @@ class EnvironmentSafetyMonitor(Node):
         self.create_subscription(Float32, "/sensor/temperature", self._on_temperature, 10)
         self.create_subscription(Float32, "/sensor/humidity", self._on_humidity, 10)
         self.create_subscription(Bool,"/fire_detected",self._on_camera_fire,10)
+        self.create_subscription(BatteryState,"/battery_state",self._on_battery,10)
 
         self.stop_patrol_client = self.create_client(Trigger, "/stop_patrol")
         self.emergency_stop_client = self.create_client(Trigger,"/emergency_stop")
@@ -58,7 +64,7 @@ class EnvironmentSafetyMonitor(Node):
 
     def _on_camera_fire(self, msg):
         self.camera_fire_detected = bool(msg.data)
-        self._mark_sensor_seen()
+        
 
     def _on_flame(self, msg):
         self.flame_detected = bool(msg.data)
@@ -66,7 +72,7 @@ class EnvironmentSafetyMonitor(Node):
             self.flame_count += 1
         else:
             self.flame_count = 0
-        self._mark_sensor_seen()
+        self.last_flame_time = self.get_clock().now()
 
     def _on_button(self, msg):
         self.button_pressed = bool(msg.data)
@@ -74,11 +80,16 @@ class EnvironmentSafetyMonitor(Node):
 
     def _on_temperature(self, msg):
         self.temperature = float(msg.data)
-        self._mark_sensor_seen()
+        self.last_temp_time = self.get_clock().now()
 
     def _on_humidity(self, msg):
         self.humidity = float(msg.data)
-        self._mark_sensor_seen()
+        self.last_humidity_time = self.get_clock().now()
+
+    
+    def _on_battery(self, msg):
+        # sensor_msgs/BatteryState.percentage
+        self.battery_percentage = float(msg.percentage)
 
     def _evaluate(self):
 
@@ -126,20 +137,34 @@ class EnvironmentSafetyMonitor(Node):
             return None
 
         sensor_timeout_sec = float(self.get_parameter("sensor_timeout_sec").value)
-        age = (self.get_clock().now() - self.last_sensor_time).nanoseconds / 1_000_000_000
         warning_led_code = int(self.get_parameter("warning_led_code").value)
         danger_led_code = int(self.get_parameter("danger_led_code").value)
         normal_led_code = int(self.get_parameter("normal_led_code").value)
+        now = self.get_clock().now()
 
-        if age > sensor_timeout_sec:
+        if self.last_temp_time is None:
+            sensor_timeout = True
+        elif (now - self.last_temp_time).nanoseconds / 1_000_000_000 > sensor_timeout_sec:
+            sensor_timeout = True
+
+        if self.last_humidity_time is None:
+            sensor_timeout = True
+        elif (now - self.last_humidity_time).nanoseconds / 1_000_000_000 > sensor_timeout_sec:
+            sensor_timeout = True
+
+        if self.last_flame_time is None:
+            sensor_timeout = True
+        elif (now - self.last_flame_time).nanoseconds / 1_000_000_000 > sensor_timeout_sec:
+            sensor_timeout = True
+
+        if sensor_timeout:
             return (
                 "SENSOR_TIMEOUT",
                 "SENSOR_TIMEOUT",
                 "YELLOW_BLINK",
                 warning_led_code,
-                f"Sensor data timeout: {age:.1f}s since last update",
+                "Sensor data timeout",
             )
-
         if self.camera_fire_detected or self.flame_count >= self.flame_threshold:
             return (
                 "FIRE",
@@ -201,6 +226,32 @@ class EnvironmentSafetyMonitor(Node):
                 f"Low humidity warning: {self.humidity:.1f}%",
             )
 
+        
+        if self.battery_percentage is not None:
+
+            battery_warning_percent = float(
+                self.get_parameter(
+                    "battery_warning_percent"
+                ).value
+            )
+
+            if (
+                self.battery_percentage
+                <= battery_warning_percent
+            ):
+
+                return (
+                    "BATTERY_LOW",
+                    "BATTERY_LOW",
+                    "YELLOW_BLINK",
+                    warning_led_code,
+                    (
+                        f"Low battery warning: "
+                        f"{self.battery_percentage:.0f}%"
+                    ),
+                )
+
+
         if not bool(self.get_parameter("publish_normal_state").value):
             return None
 
@@ -215,7 +266,8 @@ class EnvironmentSafetyMonitor(Node):
     def _normal_status_text(self) -> str:
         temp = "unknown" if self.temperature is None else f"{self.temperature:.1f}C"
         humidity = "unknown" if self.humidity is None else f"{self.humidity:.1f}%"
-        return f"Environment normal: temperature={temp}, humidity={humidity}"
+        battery = ("unknown"if self.battery_percentage is None else f"{self.battery_percentage:.0f}%")
+        return f"Environment normal: temperature={temp}, humidity={humidity} battery={battery}"
 
 
     def _request_stop_patrol(self):
