@@ -81,6 +81,7 @@ class MainROSNode(Node):
         self.remote_srv_client = self.create_client(SetRemoteControl, '/gui/set_remote_control')
         self.resume_patrol_client = self.create_client(Trigger, '/gui/resume_patrol')
         self.emergency_stop_client = self.create_client(Trigger, 'gui/emergency_stop')
+        self.network_disconnect_client = self.create_client(Trigger, 'gui/network_disconnect')
 
         self.sensor_watchdog = self.create_timer(1.0, self.check_sensors_alive)
              
@@ -280,7 +281,31 @@ class MainROSNode(Node):
                 self.logging_handler.append_log(f"[실패] 비상 정지 실패: {response.message}")
         except Exception as e:
             self.logging_handler.append_log(f"[오류] 비상 정지 명령 전달 중 통신 에러: {str(e)}")
+ 
+    def handle_network_disconnect(self):
 
+        if not self.network_disconnect_client.service_is_ready():
+            self.logging_handler.append_log("[에러] 네트워크 차단 서비스가 응답하지 않습니다!")
+            return
+
+        req = Trigger.Request() 
+        future = self.network_disconnect_client.call_async(req)
+        future.add_done_callback(self.network_disconnect_callback)
+
+        self.status_handler.update_led_color("red")
+        self.logging_handler.append_log("[긴급] 네트워크 차단 버튼 눌림! 순찰 강제 정지!")
+        QTimer.singleShot(3000, lambda: self.status_handler.update_led_color("red"))
+
+    def network_disconnect_callback(self, future):
+        try:
+            response = future.result()
+            if response.success: 
+                self.logging_handler.append_log("[완료] 로봇에 네트워크 차단이 요청 되었습니다.")
+            else:
+                self.logging_handler.append_log(f"[실패] 네트워크 차단 요청 실패: {response.message}")
+        except Exception as e:
+            self.logging_handler.append_log(f"[오류] 네트워크 차단 명령 전달 중 통신 에러: {str(e)}")
+        
     def spin_ros(self):
         rclpy.spin_once(self, timeout_sec=0)
 

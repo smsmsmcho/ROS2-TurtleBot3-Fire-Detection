@@ -224,7 +224,9 @@ class MainWindow(QMainWindow):
                 
         control_layout.addWidget(self.btn_estop, 1, 0)
 
-
+        self.btn_network_disconnect = QPushButton("네트워크 40초 차단")
+        control_layout.addWidget(self.btn_network_disconnect)
+        
         right_panel_layout.addWidget(self.gb_control)
 
         # ----------------------------------------------------

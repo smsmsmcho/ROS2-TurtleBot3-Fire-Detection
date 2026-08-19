@@ -15,6 +15,7 @@ class ControlHandler:
         self.ui.btn_set_initial.clicked.connect(self.ros_node.handle_set_initial_pose)
         self.ui.btn_start_mission.clicked.connect(self.ros_node.handle_start_mission)
         self.ui.btn_estop.clicked.connect(self.ros_node.handle_estop)
+        self.ui.btn_network_disconnect.clicked.connect(self.ros_node.handle_network_disconnect)
         self.ui.sig_remote_mode.connect(self.ros_node.request_remote_control)
         self.ui.sig_cmd_vel.connect(self.ros_node.publish_cmd_vel)
         self.ui.btn_remote_mode.toggled.connect(self.ros_node.handle_remote_mode_toggle)
