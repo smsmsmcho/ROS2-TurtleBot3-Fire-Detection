@@ -10,7 +10,7 @@ from .robot_state_publisher import RobotStatePublisher
 
 from std_srvs.srv import Trigger
 from team_ros_interfaces.srv import (
-    StartPatrol, DispatchEvent
+    StartPatrol, DispatchEvent, SetInitialPose
 )
 from team_ros_interfaces.msg import PatrolStatus
 from sensor_msgs.msg import BatteryState
@@ -48,6 +48,7 @@ class RobotStateManager(Node):
         self.current_route_id = "Traj1"
         self.current_event = None
         self._battery_low_triggered = False
+        self._amcl_auto_initialized = False
 
         self._set_clients()
         self._set_publisher()
@@ -79,14 +80,21 @@ class RobotStateManager(Node):
             status = self.health_checker.get_status()
             missing = [k for k, v in status.items() if not v]
             self.get_logger().info(
-                f"⏳ [STARTUP 대기 중] 하드웨어/토픽 준측 대기 중 (미수신 항목: {', '.join(missing)})",
+                f"⏳ [STARTUP 대기 중] 하드웨어/토픽 미수신 대기 중 (미수신: {', '.join(missing)})",
+                throttle_duration_sec=3.0
+            )
+            return
+
+        if not self.set_initial_pose_client.service_is_ready():
+            self.get_logger().info(
+                "⏳ [STARTUP 대기 중] Navigation (/set_initial_pose) 서비스 준비 대기 중...",
                 throttle_duration_sec=3.0
             )
             return
 
         self._startup_timer.cancel()
 
-        self.get_logger().info("시스템 초기화 완료: STARTUP -> STANDBY 전환")
+        self.get_logger().info("시스템 및 모든 노드 초기화 완료: STARTUP -> STANDBY 전환")
         self._dispatch_event(Event.BOOT_COMPLETED)
 
     def _set_clients(self):
@@ -97,6 +105,8 @@ class RobotStateManager(Node):
 
         # 시작점 이동 서비스 클라이언트 등록
         self.nav_to_start_client = self.create_client(Trigger, "/navigate_to_start")
+        # AMCL 초기 위치 설정 클라이언트 등록
+        self.set_initial_pose_client = self.create_client(SetInitialPose, "/set_initial_pose")
 
     def _set_publisher(self):
         # robot_state_publisher 모듈 인스턴스화 (상태 및 하드웨어 헬스 체크 퍼블리시)
@@ -345,6 +355,11 @@ class RobotStateManager(Node):
         self.get_logger().info(f"[ENTER] {state.name} (from {previous_state.name if previous_state else 'NONE'})")
 
         match state:
+            case RobotState.STANDBY:
+                if previous_state == RobotState.STARTUP and not self._amcl_auto_initialized:
+                    self._amcl_auto_initialized = True
+                    self._trigger_auto_initial_pose()
+
             case RobotState.PATROL:
                 if previous_state == RobotState.CHARGING:
                     self._cancel_docking_task()
@@ -373,6 +388,32 @@ class RobotStateManager(Node):
 
             case RobotState.RETURN_START:
                 self._cancel_current_task_and_return_start()
+
+    def _trigger_auto_initial_pose(self):
+        self.get_logger().info("📍 [AUTO-AMCL] 브링업 완료 및 모든 노드 준비 완료 -> 최초 1회 AMCL 초기 위치 자동 설정 진행")
+        if not self.set_initial_pose_client.service_is_ready():
+            self.get_logger().warn("AMCL 자동 위치 설정 실패: /set_initial_pose 서비스 준비 안됨")
+            return
+
+        req = SetInitialPose.Request()
+        req.x = 0.0
+        req.y = 0.0
+        req.yaw = 0.0
+        req.frame_id = "map"
+
+        future = self.set_initial_pose_client.call_async(req)
+        future.add_done_callback(self._on_auto_initial_pose_response)
+
+    def _on_auto_initial_pose_response(self, future):
+        try:
+            res = future.result()
+            if res and res.success:
+                self.get_logger().info(f"✅ [AUTO-AMCL] AMCL 초기 위치 자동 설정 성공: {res.message}")
+            else:
+                msg = res.message if res else "No response"
+                self.get_logger().warn(f"⚠️ [AUTO-AMCL] AMCL 초기 위치 자동 설정 실패: {msg}")
+        except Exception as e:
+            self.get_logger().error(f"❌ [AUTO-AMCL] AMCL 초기 위치 자동 설정 예외 발생: {e}")
 
     def call_start_patrol(self, route_id=None):
         self.get_logger().info("Calling /start_patrol service...")
