@@ -84,15 +84,27 @@ class NavigationManager(Node):
 
     def handle_set_initial_pose(self, request: SetInitialPose.Request, response: SetInitialPose.Response):
         """/set_initial_pose 서비스 핸들러: AMCL 초기 위치 설정"""
-        frame_id = request.frame_id or "map"
-        qx, qy, qz, qw = euler_to_quaternion(request.yaw)
+        req_x = float(request.x)
+        req_y = float(request.y)
+        req_yaw = float(request.yaw)
 
-        self.get_logger().info(f"초기 위치 설정 요청 수신: (x={request.x}, y={request.y}, yaw={request.yaw})")
+        # 요청 좌표가 (0,0,0)인 경우 노드 인자/파라미터(YAML 기반 기본 시작 위치) 사용
+        if req_x == 0.0 and req_y == 0.0 and req_yaw == 0.0:
+            req_x = float(self.get_parameter('start_x').value)
+            req_y = float(self.get_parameter('start_y').value)
+            req_yaw = float(self.get_parameter('start_yaw').value)
+
+        frame_id = request.frame_id or str(self.get_parameter('start_frame_id').value) or "map"
+        qx, qy, qz, qw = euler_to_quaternion(req_yaw)
+
+        self.get_logger().info(
+            f"초기 위치 설정 요청 수신: (x={req_x:.3f}, y={req_y:.3f}, yaw={req_yaw:.3f}, frame_id='{frame_id}')"
+        )
 
         msg = PoseWithCovarianceStamped()
         msg.header.frame_id = frame_id
-        msg.pose.pose.position.x = float(request.x)
-        msg.pose.pose.position.y = float(request.y)
+        msg.pose.pose.position.x = req_x
+        msg.pose.pose.position.y = req_y
         msg.pose.pose.position.z = 0.0
         msg.pose.pose.orientation.x = qx
         msg.pose.pose.orientation.y = qy
@@ -110,7 +122,7 @@ class NavigationManager(Node):
             time.sleep(0.05)
 
         response.success = True
-        response.message = f"AMCL 초기 위치(x:{request.x}, y:{request.y}) 발행 완료"
+        response.message = f"AMCL 초기 위치(x:{req_x:.3f}, y:{req_y:.3f}) 발행 완료"
         return response
 
     def _send_nav_goal(self, x: float, y: float, yaw: float, frame_id: str = "map") -> tuple[bool, str]:
