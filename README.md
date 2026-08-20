@@ -1,166 +1,187 @@
 # ros_main_project_01
 
-ROS 2 수업 및 팀 프로젝트를 위한 워크스페이스입니다. 현재 저장소에는 로봇 시스템을 구성하기 위한 패키지 골격과 패키지 간 의존성만 구성되어 있으며, 실행 노드와 인터페이스는 아직 구현되지 않았습니다.
+ROS 2 수업 및 팀 프로젝트를 위한 워크스페이스입니다. 유한 상태 머신(FSM)을 중심으로 주행, 센서 안전 감시, 비전 화재 감지, ArUco 마커 도킹, HMI 및 관제 GUI 노드가 통합 구동되도록 구성되어 있습니다.
 
 ## 1. 프로젝트 소개
 
-`team_ros_*` 패키지를 중심으로 상태 관리, 내비게이션, 인지, 데이터 관리, 안전 기능을 분리해 개발할 수 있도록 구성한 ROS 2 프로젝트입니다. `team_ros_bringup`은 향후 전체 시스템의 실행 구성을 담당할 예정입니다.
+`team_ros_*` 패키지를 중심으로 상태 관리, 내비게이션, 인지, 안전, 도킹, HMI, GUI 기능을 분리 개발한 ROS 2 프로젝트입니다. `team_ros_bringup`을 통해 전체 시스템을 일괄 기동할 수 있습니다.
 
 현재 구현 상태:
-
-- 7개 ROS 2 패키지 디렉터리와 기본 빌드 설정이 존재합니다.
-- Python 패키지는 현재 `__init__.py`만 포함하고 있어 실행 가능한 노드가 없습니다.
-- 인터페이스 패키지는 `CMakeLists.txt`만 있으며 `.msg`, `.srv`, `.action` 정의가 없습니다.
-- launch 파일, 지도 파일, 경유점 파일, 자동 실행 서비스는 확인되지 않습니다.
+- 10개 주요 ROS 2 패키지 노드 및 빌드 설정이 구현되어 있습니다.
+- Python 노드 및 `team_ros_interfaces` (msg 3종, srv 9종) 인터페이스가 구현되어 있습니다.
+- Launch 파일, 지도 파일 (`mod_project_map.yaml`), 경유점 파일 (`ros_project_waypoints.yaml`), ArUco 도킹 설정 파일, 오프라인시 사용하는 음성파일이 포함되어 있습니다.
 
 ## 2. 서비스 시나리오
 
-목표 시나리오는 다음과 같이 패키지별 책임을 나누는 것입니다.
-
-1. `team_ros_bringup`이 전체 시스템을 시작합니다.
-2. `team_ros_state_manager`가 로봇 상태를 관리합니다.
-3. `team_ros_perception`이 센서 데이터를 처리합니다.
-4. `team_ros_navigation`이 목표 위치와 이동을 처리합니다.
-5. `team_ros_safety`가 센서와 이동 상태를 바탕으로 안전 동작을 담당합니다.
-6. `team_ros_data_manager`가 센서 또는 상태 데이터를 관리합니다.
-
-위 순서는 패키지 이름과 선언된 의존성을 바탕으로 한 설계 방향이며, 현재 동작하는 서비스 시나리오는 아직 구현되지 않았습니다.
+1. 로봇에 전원이 들어오면 pm2, tmux를 통해 터틀봇 브링업 이후 프로젝트 브링업이 실행됩니다. 시스템이 정상 기동되어 `STANDBY` 상태가 되면 AMCL 초기 위치를 1회 설정합니다.
+2. `team_ros_state_manager`가 로봇 전체 유한 상태 머신을 관리하고 서비스 및 이벤트를 처리합니다.
+   - **전역 이벤트 (Global Event)**: 로봇의 현재 상태와 무관하게 즉시 상태가 전이됩니다. (예: 비상정지 요청 시 `EMERGENCY` 이벤트가 발생하면 어느 상태에서든 로봇이 shutdown 됨)
+   - **로컬 이벤트 (Local Event)**: 특정 상태에 있을 때만 전이 규칙이 작동합니다. (예: `STANDBY` 대기 상태에서 `START_PATROL` 이벤트가 발생하면 `PATROL` 순찰 상태로 전이)
+3. `team_ros_patrol`이 YAML 파일에 정의된 경유점 경로를 기반으로 순찰을 관리합니다.
+4. `team_ros_navigation`이 Nav2와 연동하여 경유지로의 주행을 처리합니다.
+5. `team_ros_perception`이 ONNX Runtime 기반 YOLOv8n 모델을 사용해 화재를 탐지하고 화재 정렬 제어를 수행합니다.
+6. `team_ros_safety`가 아두이노 시리얼 통신으로 온습도·가스·불꽃 센서 데이터를 수집하고 네트워크 연결 감시를 수행합니다.
+7. `team_ros_hmi`가 상황별 알림음(MP3) 재생 및 HMI 인터페이스 통지를 담당, gui와의 통신을 위한 인터페이스 노드를 포함합니다.
+8. `team_ros_docking`이 비전 센서 기반 ArUco 마커(ID 16~18)를 인식하여 충전 스테이션 정밀 도킹을 수행합니다.
+9. `team_ros_gui`가 PyQt5 기반 관제 화면을 통해 로봇 상태 모니터링, 센서 데이터 확인, 비디오 스트리밍, 수동 조종 및 네트워크 40초 차단 테스트 요청등 편리하게 사용할 수 있는 gui 기능을 제공합니다.
 
 ## 3. 하드웨어 구성
 
-저장소에는 특정 로봇, 센서, 컴퓨터 모델 또는 연결 방식이 기록되어 있지 않습니다.
-
-| 구분           | 현재 확인 내용                       |
-| -------------- | ------------------------------------ |
-| 연산 장치      | 미정                                 |
-| 구동 장치      | 미정                                 |
-| 거리/환경 센서 | 미정 (`sensor_msgs` 의존성만 선언됨) |
-| 카메라         | 미정 (`cv_bridge` 의존성만 선언됨)   |
-| 네트워크/통신  | 미정                                 |
-
-실제 장비를 연결할 때 모델명, 연결 포트, 프레임 이름, 센서 주기를 이 표에 추가해야 합니다.
+| 구분 | 확인 내용 |
+| :--- | :--- |
+| 연산 장치 | SBC (Raspberry Pi 4 / PC) |
+| 구동 장치 | TurtleBot3 Burger (Dynamixel 모터, OpenCR) |
+| 거리/환경 센서 | LDS LiDAR, Arduino 보드 (DHT 온습도 센서, Flame 불꽃 센서, 가스 센서) |
+| 카메라 | USB Web Camera (`/camera/image_raw/compressed`) |
+| 네트워크/통신 | Wi-Fi / LAN, Serial 통신 (`/dev/tb3_sensor`, 115200 Baud) |
 
 ## 4. 소프트웨어 구성
 
-- ROS 2: 배포판은 저장소에 명시되지 않음
+- ROS 2: Humble Hawksbill
 - 빌드 시스템: `ament_python`, `ament_cmake`, `colcon`
-- 언어: Python 패키지 중심, 인터페이스 패키지는 CMake
-- 주요 ROS 2 의존성: `rclpy`, `std_msgs`, `sensor_msgs`, `geometry_msgs`, `nav2_msgs`, `action_msgs`, `cv_bridge`
+- 언어 및 라이브러리: Python 3.10, C++ (Interfaces), PyQt5, OpenCV, ONNX Runtime, PyYAML
+- 주요 ROS 2 의존성: `rclpy`, `std_msgs`, `sensor_msgs`, `geometry_msgs`, `nav2_msgs`, `action_msgs`, `cv_bridge`, `rcl_interfaces`
 - 테스트 도구 의존성: `ament_copyright`, `ament_flake8`, `ament_pep257`, `python3-pytest`
 
 ## 5. 패키지 구조
 
 ```text
-ros_main_project_01/                        # 워크스페이스 최상위 폴더
-├── src/
-│   ├── team_ros_bringup/               # Launch 파일, Config(YAML), Map 파일 통합 관리
-│   ├── team_ros_interfaces/            # 사용자 정의 msg, srv, action 정의
-│   ├── team_ros_state_manager/         # 전체 상태 머신(FSM), 미션 우선순위, LED/음성 제어
-│   ├── team_ros_navigation/            # Nav2 연동, 경유점 주행 및 ArUco 정밀 도킹 제어
-│   ├── team_ros_perception/            # 온습도/불꽃 센서 수신, ArUco 및 이상 징후 감지
-│   ├── team_ros_data_manager/          # SQLite DB 기록, 사진 저장 및 보고서 생성
-│   └── team_ros_safety/                # E-Stop, Heartbeat 통신 단절 감시 및 비상정지
+ros_main_project_01/
+└── src/
+    ├── team_ros_interfaces/       # 사용자 정의 msg, srv 인터페이스
+    ├── team_ros_bringup/          # 전체 시스템 통합 Launch
+    ├── team_ros_state_manager/    # 메인 유한 상태 머신(FSM) 상태 관리 노드
+    ├── team_ros_navigation/       # Nav2 연동 및 Map Server 제어
+    ├── team_ros_patrol/           # 경유점(Waypoint) 순찰 제어 노드
+    ├── team_ros_perception/       # YOLOv8n 화재 검출 및 정렬 노드
+    ├── team_ros_safety/           # 아두이노 센서 시리얼 연동 및 네트워크/환경 감시
+    ├── team_ros_docking/          # ArUco 마커 기반 도킹 및 충전 제어
+    ├── team_ros_hmi/              # MP3 음성/효과음 재생 및 HMI 관리
+    └── team_ros_gui/              # PyQt5 기반 관제 GUI 노드
 ```
-
-각 Python 패키지는 `package.xml`, `setup.py`, `setup.cfg`, Python 모듈 디렉터리, 기본 lint 테스트 디렉터리를 포함합니다. 현재 `setup.py`의 `console_scripts`는 모두 비어 있습니다.
 
 ## 6. 설치 방법
 
-ROS 2가 설치된 Linux 환경에서 실행합니다. ROS 2 배포판은 프로젝트에 고정되어 있지 않으므로 사용하는 배포판의 setup 파일을 먼저 source해야 합니다.
+ROS 2 Humble이 설치된 Linux 환경에서 실행합니다.
 
 ```bash
-source /opt/ros/<ros2-distro>/setup.bash
-cd /home/changmin/ros_main_project_01
+source /opt/ros/humble/setup.bash
+cd ~/ros_main_project_01
 rosdep update
 rosdep install --from-paths src --ignore-src -r -y
 ```
 
-`<ros2-distro>`는 실제 설치된 배포판 이름으로 바꿉니다. 예: `humble`, `jazzy`.
-
 ## 7. 빌드 방법
 
 ```bash
-cd /home/changmin/ros_main_project_01
-source /opt/ros/<ros2-distro>/setup.bash
+cd ~/ros_main_project_01
+source /opt/ros/humble/setup.bash
 colcon build --symlink-install
 source install/setup.bash
 ```
 
-특정 패키지만 빌드하려면 다음과 같이 실행합니다.
-
-```bash
-colcon build --packages-select team_ros_interfaces team_ros_bringup
-```
-
 ## 8. 실행 방법
 
-현재 모든 Python 패키지의 `console_scripts`가 비어 있고 launch 파일도 없으므로 실행할 노드 또는 통합 launch 명령은 정의되어 있지 않습니다. 따라서 현재 단계에서 확인 가능한 실행은 빌드 환경을 source하는 것까지입니다.
+1. **전체 시스템 기동 (Bringup)**:
+   ```bash
+   source install/setup.bash
+   ros2 launch team_ros_bringup bringup.launch.py
+   ```
 
-```bash
-source install/setup.bash
-ros2 pkg list | grep '^team_ros_'
-```
+2. **관제 GUI 실행**:
+   ```bash
+   source install/setup.bash
+   ros2 run team_ros_gui main_node
+   ```
 
-노드와 launch 파일이 추가되면 이 절에 실제 `ros2 run` 또는 `ros2 launch` 명령을 기록해야 합니다.
+3. **개별 노드 및 패키지 실행**:
+   - FSM 상태 관리자: `ros2 launch team_ros_state_manager state_manager.launch.py`
+   - 내비게이션: `ros2 launch team_ros_navigation navigation.launch.py`
+   - 순찰 관리: `ros2 launch team_ros_patrol patrol.launch.py`
+   - 화재 감지: `ros2 launch team_ros_perception perception.launch.py`
+   - 안전 센서: `ros2 launch team_ros_safety safety.launch.py`
+   - 도킹 관리: `ros2 launch team_ros_docking docking.launch.py`
+   - 출력 및 외부 인터페이스 관리: `ros2 launch team_ros_hmi hmi.launch.py`
+
+4. **서비스 명령 예시**:
+   - 순찰 시작 서비스 호출:
+     ```bash
+     ros2 service call /gui/start_patrol StartPatrol.srv "{route_id: 'Traj1'}"
+
 
 ## 9. 자동 실행 방법
+현재 자동 실행이 이루어지고 있는 tmux 구성에 포함이 되어 있습니다. 터틀봇 전원을 키면 프로젝트 브링업 및 amcl localization 이 1회 자동으로 이루어집니다.
 
-현재 launch 파일, systemd unit, cron 설정, Docker/서비스 실행 설정이 없어 자동 실행은 구성되어 있지 않습니다. 자동 실행을 추가할 때는 `team_ros_bringup`에 launch 파일을 만들고, 운영 환경에 맞는 systemd unit 또는 로봇 시작 스크립트와 함께 이 절을 갱신해야 합니다.
+## 10. 주요 토픽, 서비스, 액션 목록
 
-## 10. 토픽, 서비스, 액션 목록
+시스템 구동 및 모듈 간 연동에 사용되는 핵심 인터페이스 목록과 설명입니다.
 
-현재 소스에 노드와 사용자 정의 인터페이스 정의가 없어 실제 이름과 타입을 확인할 수 없습니다.
+### 1) 주요 토픽 (Topics)
+- **`/robot_status`** (`team_ros_interfaces/msg/RobotStatus`)
+  - 메인 FSM 상태(`state`), 세부 사유, 배터리 잔량 및 통합 에러 상태를 발행합니다.
+- **`/patrol_status`** (`team_ros_interfaces/msg/PatrolStatus`)
+  - 현재 순찰 진행 상태(`state`), 발생 이벤트, 현재 Target Waypoint ID 및 실시간 온습도 데이터를 발행합니다.
+- **`/hmi/command`** (`team_ros_interfaces/msg/AudioCommand`)
+  - HMI 스피커 노드로 음성(TTS) 및 효과음(경보, 순찰 시작, 충전 등) 재생 명령을 전달합니다.
+- **`/camera/image_raw`** (`sensor_msgs/msg/CompressedImage`)
+  - 웹캠으로부터 수집된 실시간 영상 스트림으로, YOLOv8 화재 탐지 및 관제 GUI 화면에 활용됩니다.
+- **`/sensor/temperature`, `/sensor/humidity`, `/sensor/flame`** (`std_msgs/msg/Float32`, `Bool`)
+  - 아두이노 보드 시리얼 통신으로 측정된 온습도 데이터 및 불꽃 감지 센서 상태를 발행합니다.
+- **`/charging_dock/state`** (`std_msgs/msg/String`)
+  - ArUco 마커 기반 충전 스테이션 도킹 진행 상태를 전달합니다.
 
-| 구분        | 목록                                                                   |
-| ----------- | ---------------------------------------------------------------------- |
-| 토픽        | 정의된 항목 없음                                                       |
-| 서비스      | 정의된 항목 없음                                                       |
-| 액션        | 정의된 항목 없음                                                       |
-| 관련 의존성 | `std_msgs`, `sensor_msgs`, `geometry_msgs`, `nav2_msgs`, `action_msgs` |
+### 2) 주요 서비스 (Services)
+- **`/gui/start_patrol`** (`team_ros_interfaces/srv/StartPatrol`)
+  - GUI 또는 사용자가 특정 순찰 경로(`route_id`)를 지정하여 순찰을 시작하도록 요청합니다.
+- **`/dispatch_event`** (`team_ros_interfaces/srv/DispatchEvent`)
+  - FSM 상태 전이를 발생시키기 위한 이벤트(비상정지, 순찰 취소, 복귀 등) 및 동적 파라미터를 발송합니다.
+- **`/detect_fire`** (`team_ros_interfaces/srv/DetectFire`)
+  - 비전 기반 YOLOv8 화재 탐지 서버 실행 및 탐지 처리를 요청합니다.
+- **`/set_initial_pose`** (`team_ros_interfaces/srv/SetInitialPose`)
+  - 내비게이션 AMCL 위치 추정을 위한 초기 위치 좌표(`x`, `y`, `yaw`)를 지정합니다.
+- **`/start_docking` / `/cancel_docking`** (`std_srvs/srv/Trigger`)
+  - ArUco 마커 기반 정밀 충전 도킹 알고리즘 시작 및 취소를 요청합니다.
+- **`/gui/network_disconnect`** (`std_srvs/srv/Trigger`)
+  - 관제 테스트용 네트워크 40초 차단 스크립트 실행을 요청합니다.
 
-실행 노드가 추가된 후 `ros2 topic list`, `ros2 service list`, `ros2 action list` 결과와 메시지 타입을 이 표에 반영해야 합니다.
+### 3) 주요 액션 (Actions)
+- **`/navigate_to_pose`** (`nav2_msgs/action/NavigateToPose`)
+  - Nav2 내비게이션 Stack을 호출하여 지정한 목표 위치로 로봇을 이동시킵니다.
+
+### 4) 커스텀 인터페이스 (`team_ros_interfaces`)
+- **메시지 (`msg`)**: `RobotStatus.msg`, `PatrolStatus.msg`, `AudioCommand.msg` (3종)
+- **서비스 (`srv`)**: `StartPatrol.srv`, `DispatchEvent.srv`, `DetectFire.srv`, `GetWaypoints.srv`, `NavigateToWaypoint.srv`, `SetInitialPose.srv`, `SetRemoteControl.srv`, `WaypointTask.srv`, `DebugPatrol.srv` (9종)
 
 ## 11. 지도와 경유점 설명
 
-지도(`.yaml`, `.pgm`, `.png` 등)와 경유점 좌표 파일이 저장소에 없습니다. 따라서 현재 사용할 지도, 좌표계, 시작 위치, 목표 위치, 경유점 순서는 정해지지 않았습니다.
-
-내비게이션 구현 시 최소한 다음 정보를 추가해야 합니다.
-
-- 지도 파일 및 `map_server` 설정 경로
-- 지도 좌표계와 로봇 기준 프레임
-- 초기 위치 추정 방법
-- 경유점 이름, 순서, `x`, `y`, `yaw`
-- 경유점 도달 판정과 실패 시 처리
+- 지도 파일: `src/team_ros_navigation/config/mod_project_map.yaml` (`mod_project_map.pgm`)
+- 초기 위치: `x: -1.804`, `y: -0.293`, `yaw: -0.009` (`frame_id: map`)
+- 경유점 설정: `src/team_ros_patrol/waypoints/ros_project_waypoints.yaml`
+  - `wp1` ~ `wp10` 좌표 및 태스크 지정 (`wp8`: 화재 탐지 및 정렬 구역 `FIRE_SEARCH_AND_ALIGN`)
+- 순찰 경로 (Trajectories):
+  - `Traj1`: `wp3` → `wp5` → `wp7` → `wp9`
+  - `Traj2`: `wp2` → `wp4` → `wp6` → `wp8` → `wp10`
+- 도킹 스테이션 설정: `src/team_ros_docking/config/docking_config.yaml` (Station 16, 17, 18)
 
 ## 12. 시험 결과
 
-현재 저장소에서 확인되는 테스트는 각 Python 패키지의 기본 `ament` lint 테스트 템플릿입니다. 기능 노드, 통합 launch, 내비게이션, 센서, 안전 동작에 대한 시험 코드는 없습니다.
-
-| 시험 항목             | 결과                      |
-| --------------------- | ------------------------- |
-| 패키지 구조 확인      | 7개 패키지 디렉터리 확인  |
-| 기능 시험             | 미실시, 기능 노드 미구현  |
-| 토픽/서비스/액션 시험 | 미실시, 인터페이스 미정의 |
-| 실제 하드웨어 시험    | 미실시                    |
-
-기능 구현 후 `colcon test` 결과, 시험 환경, 재현 명령과 통과/실패 내용을 이 절에 기록해야 합니다.
+| 시험 항목 | 결과 내용 |
+| :--- | :--- |
+| 패키지 빌드 확인 | 패키지 `colcon build` 정상 완료 |
+| 노드 및 FSM 전이 시험 | `DispatchEvent` 및 GUI 연동을 통한 11개 FSM 상태 전이 동작 확인 |
+| 순찰 및 주행 시험 | `patrol_manager` 및 Nav2 연동 기반 Traj1, Traj2 경유지 주행 확인 |
+| 화재 탐지 시험 | YOLOv8n ONNX 모델을 사용해 비전으로 불을 감지, 불꽃 센서로 감지 `DetectFire` 서비스 연동 테스트 완료 |
+| ArUco 도킹 시험 | ArUco 마커 ID 16 인식 및 도킹 위치 접근 제어 동작 확인 |
+| 관제 GUI 및 네트워크 시험 | PyQt5 GUI 연동, 상태 표시, 순찰 경로 선택, 순찰 시작 텔레메트리 표시 및 40초 네트워크 차단 테스트 확인 |
 
 ## 13. 알려진 문제
 
-- 모든 패키지 설명과 라이선스가 아직 `TODO` 상태입니다.
-- 실행 가능한 Python 노드와 `console_scripts`가 없습니다.
-- `team_ros_interfaces`에 `.msg`, `.srv`, `.action` 파일 및 생성 설정이 없습니다.
-- 통합 launch 파일과 자동 실행 설정이 없습니다.
-- 하드웨어, 지도, 경유점, 토픽·서비스·액션 명세가 없습니다.
-- ROS 2 배포판과 팀원별 담당 정보가 문서화되어 있지 않습니다.
+- 센서 시리얼 포트(`/dev/tb3_sensor`) 미연결 시 안전 노드 실행 중 예외 처리에 주의해야 합니다.
 
 ## 14. 팀원 역할
 
-현재 저장소에서 확인되는 관리자는 `changmin` 한 명이며, 팀원별 역할 정보는 없습니다.
-
-| 이름      | 역할                                         |
-| --------- | -------------------------------------------- |
-| changmin  | 저장소 maintainer로 등록됨; 세부 담당은 미정 |
-| 기타 팀원 | 미정                                         |
-
-팀원 이름과 실제 담당 패키지 또는 기능을 확정한 뒤 이 표를 갱신해야 합니다.
+| 이름 | 역할 |
+| :--- | :--- |
+| 박창민 | 시스템 통합 및 자율주행/내비게이션/비전 담당 — SLAM 매핑, Nav2 파라미터 튜닝, 비전 알고리즘, 개별 노드들이 충돌 없이 하나의 시스템으로 돌아가게 묶는 역할 수행. | 
+| 조성민 | 센서/하드웨어 담당 — 라이다 센서 데이터 연동, 온습도 및 불꽃 센서의 전기적 신호 처리 수행. |
+| 박준영 | GUI/원격제어 담당 — PyQt 기반의 실시간 관제 대시보드(화면) 디자인 및 구성, 데드맨 스위치 UX 구현. |
