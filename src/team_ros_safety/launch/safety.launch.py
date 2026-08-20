@@ -3,8 +3,6 @@ from launch.actions import DeclareLaunchArgument, LogInfo
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from team_ros_safety.team_ros_safety import network_controller
-
 
 def generate_launch_description():
     declare_use_sim_time = DeclareLaunchArgument(
