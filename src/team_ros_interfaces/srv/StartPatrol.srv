@@ -1,0 +1,13 @@
+# 순찰 경로 ID
+string route_id
+
+# 순찰 종료 후 자동 복귀 여부
+bool auto_return_home
+
+---
+
+# 요청 처리 성공 여부
+bool success
+
+# 결과 메시지
+string message

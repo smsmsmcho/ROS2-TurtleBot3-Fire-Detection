@@ -1,0 +1,63 @@
+frame_id: map
+initial_pose:
+  x: -1.804
+  y: -0.293
+  yaw: -0.009
+waypoints:
+- name: wp1
+  x: -1.804
+  y: -0.293
+  yaw: -0.009
+- name: wp2
+  x: -0.891
+  y: -0.254
+  yaw: 0.012
+- name: wp3
+  x: -0.651
+  y: -1.512
+  yaw: -1.427
+- name: wp4
+  x: -1.275
+  y: -1.965
+  yaw: -3.109
+- name: wp5
+  x: -1.603
+  y: -1.119
+  yaw: 1.594
+- name: wp6
+  x: -0.883
+  y: -1.725
+  yaw: 0.246
+- name: wp7
+  x: -0.029
+  y: -0.749
+  yaw: 0.971
+- name: wp8
+  x: 2.015
+  y: -2.299
+  yaw: 0.147
+  task_type: FIRE_SEARCH_AND_ALIGN
+  task_param: 30.0
+- name: wp9
+  x: 1.682
+  y: -0.636
+  yaw: 2.042
+- name: wp10
+  x: 0.158
+  y: 0.046
+  yaw: 2.915
+
+trajectories:
+- name: Traj1
+  waypoints:
+  - wp3
+  - wp5
+  - wp7
+  - wp9
+- name: Traj2
+  waypoints:
+  - wp2
+  - wp4
+  - wp6
+  - wp8
+  - wp10

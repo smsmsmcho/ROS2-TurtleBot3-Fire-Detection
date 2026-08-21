@@ -1,0 +1,10 @@
+# team_ros_interfaces/srv/DebugPatrol.srv
+
+# 디버깅 명령 종류
+string command  # 예: "skip_waypoint", "force_nav_fail", "force_task_fail", "jump_to_index"
+
+# 추가 파라미터 (필요시 사용)
+int32 index     # 예: "jump_to_index" 명령 시 이동할 경유점 인덱스
+---
+bool success
+string message
